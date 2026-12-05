@@ -28,26 +28,19 @@ KeyEffect PinEntry::press(char key, Time now) {
         lastKey_ = now;
         return KeyEffect::CLEARED;
     }
-
     if (key == '#') {
         lastKey_ = now;
         return digits_.empty() ? KeyEffect::IGNORED : KeyEffect::SUBMITTED;
     }
-
-    if (key >= '0' && key <= '9') {
+        if (key >= '0' && key <= '9') {
         lastKey_ = now;
         if (digits_.size() >= config_.maxDigits) {
-            return KeyEffect::IGNORED;
+            return KeyEffect::BUFFER_FULL;
         }
         digits_.push_back(key);
         return KeyEffect::DIGIT_ADDED;
     }
-    if (digits_.size() >= config_.maxDigits) {
-        return KeyEffect::BUFFER_FULL;
-    }
-
     return expired ? KeyEffect::CLEARED : KeyEffect::IGNORED;
-            
 }
 
 std::string PinEntry::takePin() {
