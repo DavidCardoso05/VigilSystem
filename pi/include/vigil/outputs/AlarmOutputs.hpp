@@ -17,7 +17,9 @@ AlarmOutputs(IPwm & pwm, IGpioOutput & rgbRed, IGpioOutput & rgbGreen, IGpioOutp
 
 void apply(const DesiredOutputs & desires, Time now);
 
- std::size_t pwmFailures() const { return pwmFailures_; }
+std::optional<Time> nextRestore() const;
+
+std::size_t pwmFailures() const { return pwmFailures_; }
 
 private:
         
@@ -41,8 +43,6 @@ private:
     Slot redLed_;
     std::optional<RgbColor> rgbShown_;
     std::size_t pwmFailures_ = 0;
-    std::optional<Time> nextRestore() const;
-
 };
 
 

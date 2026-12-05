@@ -32,6 +32,7 @@ add_library(vigil_core STATIC
   src/devices/DebouncedInput.cpp
   src/devices/KeypadScanner.cpp
   src/devices/PinEntry.cpp
+  src/devices/PowerSupplyMonitor.cpp
   src/logic/AlarmLogic.cpp
   src/logic/IntrusionFsm.cpp
   src/logic/OutputPolicy.cpp
