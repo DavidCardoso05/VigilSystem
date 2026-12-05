@@ -31,6 +31,7 @@ private:
                 const PwmSequence* oneShot, Time now);
     void send(PwmChannel channel, const PwmSequence& sequence);
     void showRgb(RgbColor color);
+    std::optional<Time> nextRestore() const;
 
     IPwm& pwm_;
     IGpioOutput& rgbRed_;

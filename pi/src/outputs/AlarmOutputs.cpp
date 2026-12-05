@@ -20,6 +20,16 @@ void AlarmOutputs::apply(const DesiredOutputs& desired, Time now) {
     showRgb(desired.rgb);
 }
 
+std::optional<Time> AlarmOutputs::nextRestore() const {
+    std::optional<Time> earliest;
+    for (const Slot* slot : {&speaker_, &redLed_}) {
+        if (slot->restoreBase && (!earliest || slot->oneShotEnd < *earliest)) {
+            earliest = slot->oneShotEnd;
+        }
+    }
+    return earliest;
+}
+
 void AlarmOutputs::update(PwmChannel channel, Slot& slot, int base,
                           const PwmSequence& baseSequence, const PwmSequence* oneShot,
                           Time now) {
