@@ -17,7 +17,10 @@ add_executable(vigil_tests
   test_alarm_logic.cpp
   test_blocking_queue.cpp
   test_core_types.cpp
-  test_intrusion_fsm.cpp)
+  test_intrusion_fsm.cpp
+  test_periodic_thread.cpp
+  test_queue_thread.cpp
+  test_worker_thread.cpp)
 target_compile_options(vigil_tests PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(vigil_tests PRIVATE vigil_core GTest::gtest_main)
 gtest_discover_tests(vigil_tests)

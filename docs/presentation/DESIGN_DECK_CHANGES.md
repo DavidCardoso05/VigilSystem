@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Document | `docs/presentation/DESIGN_DECK_CHANGES.md` |
-| Version | **1.3** — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
+| Version | **1.4** — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
 | Baseline | Design deck, **88 slides, 8 Nov 2026** ("old" numbers below refer to it) |
 | Result | **71 slides**, no annex |
-| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.3 (DEC-001…DEC-015); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
+| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.8 (DEC-001…DEC-020); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
 | Replaces | Draft 0.9 of this plan and the Portuguese change list `claude/VigilSystem – Presentation Changes (DEC-001 to DEC-006).md` |
 
 **Nothing in the deck has been changed yet.** Claude edits slides only when David authorizes it, and only the slides he authorizes (§3.4).
@@ -120,6 +120,10 @@ One small footer line, only on these slides (new numbers):
 ### 3.6 Readiness for several homes (DEC-015)
 
 The Pi and the broker are ready for several homes (per-home `home_id`, users and ACL); the app serves one home. **The slides do not change for this** (DEC-015, 15.6): topics and examples keep `vigil/home1/…` (slides 22–34, diagrams D5–D9), user names on the slides stay as they are, and the AT-16 row keeps the text of §6.7. The cross-home isolation case of AT-16 goes only to the full test catalogue in the report. Do not replace `home1` by `<home_id>` on any slide.
+
+### 3.7 Thread base classes (DEC-020)
+
+`WorkerThread` now has two abstract subclasses: `PeriodicThread` (LocalInput, SafetySensors, PowerMonitor) and `QueueThread<T>` (AlarmController with `Event`, Comm with `CommCommand`). Slides affected: new 38 and 39 (class diagrams, §6.4), new 47 (controller flowchart, §5 row for old 54 + 57) and new 58 (Template Method row, §6.6). The thread table of new 59 (§6.3) does not change: its activation column is still true. If the detail class diagram (new 39) lists the operations of `WorkerThread`, it shows `onStart()` and `onStop()` (the latter added at David's own request).
 
 ---
 
@@ -246,7 +250,7 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 41 | Communication Stack | 35 | Application box: "C++ NetworkMQTTThread" → "C++ CommThread (MqttLink)". **Check** the footnote "udhcpc": the Buildroot image uses dhcpcd |
 | 42 | Wi-Fi Specification | 36 | "Link loss: wpa_supplicant event detected in ≤ 2 s" → "Link loss: detected by the MQTT keep-alive (≤ 60 s)" |
 | 43 | Package diagram | 37 | **Redraw:** packages `threads`, `logic`, `devices`, `hw`, `outputs`, `storage`, `net`, `core`, plus Cloud and Mobile App; system interfaces `/dev/vigil_pwm` (own driver), libgpiod, i2c-dev, `/dev/watchdog` (used by `main`) |
-| 46 | Class Diagram – Overview | 38 | **Redraw** as the simplified diagram by package (≈ 12 classes: interfaces, real/simulated realisations, `WorkerThread`, composition of `AlarmLogic`, dependency direction). Must show every name used in the SOLID map. SOLID note |
+| 46 | Class Diagram – Overview | 38 | **Redraw** as the simplified diagram by package (≈ 14 classes: interfaces, real/simulated realisations, `WorkerThread` with `PeriodicThread` and `QueueThread<T>` (DEC-020), composition of `AlarmLogic`, dependency direction). Must show every name used in the SOLID map. SOLID note |
 | 44 | Class Diagram (1) | 39 | **Redraw** (detail): `threads`, `logic`, `core` |
 | 45 | Class Diagram (2) | 40 | **Redraw** (detail): `devices`, `hw`, `outputs`, `storage`, `net` |
 | 47 | Task overview | 41 | **Redraw:** 5 threads + `main`; EventQueue (all → controller) and CommQueue (controller + Paho → Comm); heartbeats → `main` → `/dev/watchdog`; remove the three command queues, "committed event" flows, the Supervisor box and "4 timerfds". SOLID note |
@@ -256,7 +260,7 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 51 | Power management FSM | 45 | **Redraw:** silent initial state (no POWER_RESTORED "BOOT" or POWER_LOST at boot); LOW_BATTERY guard ≤ 6.7 V; SHUTDOWN → **SAFE_STATE**, entry action "SHUTDOWN alert, close DB, sync; keeps running"; SAFE_STATE + mains back → "controlled reboot"; remove the battery-level self-loop; POWER_LOST without percentage |
 | 52 | Connectivity LED FSM | — | **Remove** (P4-10); colour table and network-state line move to new 15 |
 | 53 | Flowchart – StartUp | 46 | **Redraw:** request each GPIO line separately (failure → FAULT, degraded start); open `/dev/vigil_pwm` (failure → FAULT(SPEAKER)); database: open + quick_check → OK: load PIN / failure: rename the file, new database, default PIN hash, FAULT(DATABASE) / first boot: create, no FAULT; no backup branch; read the last ARMED/DISARMED → initial state; create EventQueue + CommQueue; open the watchdog; start threads (Comm, Controller, then Power, SafetySensors, LocalInput); power state decided silently by the first 3 samples; MQ-2 warm-up in parallel; `main` enters its supervision loop |
-| 54 + 57 | Flowchart – Control loop; AlarmControllerThread | 47 | **Merge:** wait on the EventQueue until the next deadline (max 1 s) → drain the queue → `AlarmLogic.handle(event, now)` / expired deadlines → `AlarmOutputs.apply()` → `CommCommand`s → heartbeat. No epoll, eventfd or timerfd |
+| 54 + 57 | Flowchart – Control loop; AlarmControllerThread | 47 | **Merge:** wait on the EventQueue until the nearest of `AlarmLogic.nextDeadline()` and `AlarmOutputs.nextRestore()` (max 1 s) → `AlarmLogic.handle(event, or a tick on timeout, now)` (expired deadlines first) → `AlarmOutputs.apply()` → `CommCommand`s → heartbeat; repeat at once while events are queued (one event per pass, so no beep is lost, DEC-020); queue closed and empty → stop. No epoll, eventfd or timerfd |
 | 55 | Flowchart – PIN validation | 48 | Names → `AlarmLogic` / `PinGuard`; logic unchanged, except: if a box logs ALARM_SILENCED (INTRUSION), remove it (DEC-014) |
 | 56 + 59 | Flowchart – MQ2SensorThread; IRSensorsThread | 49 | **Merge into `SafetySensorsThread`:** every 100 ms read IR1, IR2, MQ-2 → `DebouncedInput` (2 reads for IR; 5 reads + warm-up for MQ-2) → transitions → events; a failing sensor → FAULT once, the others continue; heartbeat |
 | 58 | Flowchart – OutputThread | — | **Remove** |
@@ -431,8 +435,8 @@ SOLID note (§3.3).
 
 ### 6.4 Class diagram (new 38–40)
 
-- **38 Overview:** about 12 classes — `WorkerThread` and its 5 subclasses, `AlarmLogic` with its parts, the 4 hardware interfaces with real and simulated realisations, `BlockingQueue`, `EventStore`, `MqttLink` — and the dependency direction (`logic` depends on nothing; `main` is the composition root).
-- **39 Detail 1:** packages `threads`, `logic`, `core`.
+- **38 Overview:** about 14 classes — `WorkerThread`, its two abstract subclasses `PeriodicThread` and `QueueThread<T>` (DEC-020) and the 5 threads (3 periodic, 2 on a queue), `AlarmLogic` with its parts, the 4 hardware interfaces with real and simulated realisations, `BlockingQueue`, `EventStore`, `MqttLink` — and the dependency direction (`logic` depends on nothing; `main` is the composition root).
+- **39 Detail 1:** packages `threads` (`WorkerThread` → `PeriodicThread` → LocalInput, SafetySensors, PowerMonitor; `WorkerThread` → `QueueThread<T>` → AlarmController `<Event>`, Comm `<CommCommand>`; `QueueThread<T>` uses `BlockingQueue<T>`), `logic`, `core`.
 - **40 Detail 2:** packages `devices`, `hw`, `outputs`, `storage`, `net`.
 - UML rules: one relation type per meaning (realisation dashed with a hollow triangle; composition with a filled diamond; dependency dashed arrow); no crossing curved lines; the names of Master Context §E.3.
 
@@ -478,7 +482,7 @@ Footer: "Offline, steps 4–5 wait in EVENT_LOG as PENDING and are sent in order
 |---|---|---|
 | Producer–Consumer | Input/sensor/power threads → EventQueue → controller; controller + Paho callbacks → CommQueue → `CommThread` | Many asynchronous sources, one deterministic decision maker; the controller never blocks on disk or network |
 | Monitor Object | `BlockingQueue<T>` (PI mutex + monotonic condition variable) | Thread-safe hand-over without priority inversion; wait until the next deadline |
-| Template Method | `WorkerThread`: wait → step() → heartbeat; one error policy | Same life cycle, heartbeat and error handling for the 5 threads |
+| Template Method | `WorkerThread`, with `PeriodicThread` and `QueueThread<T>`: wait → step() → heartbeat; one error policy | Same life cycle, heartbeat and error handling for the 5 threads; the bounded wait and the stop on a closed queue written once |
 | Pure FSM logic | `AlarmLogic` + `IntrusionFsm`, `FireFsm`, `PowerFsm`, `PinGuard` | Behaviour unit-tested on a laptop |
 | Adapter | `GpioLines`, `Ina219`, `PwmDevice`, `MqttLink`, `Database` | Hide C APIs; a libgpiod v1 → v2 change touches one class |
 | Composition Root | `main()` builds and injects real or simulated objects | Same code on the Pi and on the laptop |

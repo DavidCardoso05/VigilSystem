@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | `VIGILSYSTEM_MASTER_CONTEXT.md` — single source of truth (SSOT) for VigilSystem |
-| Version | **1.7** — 2026-11-28. v1.0 approved by David and distributed to the repository and the Claude Project; v1.1 adds DEC-013 (Phase 4 presentation decisions); v1.2 adds DEC-014 (intrusion `ALARM_SILENCED` event removed); v1.3 adds DEC-015 (Pi and broker ready for several homes, app for one home); v1.4 adds DEC-016 (app MQTT session handling); v1.5 adds DEC-017 (`CLAUDE.md` local only) and the work split by slice (§M.4); v1.6 adds DEC-018 (`BlockingQueue` contract and implementation) and the implementation status of 28 Nov; v1.7 adds DEC-019 (`AlarmLogic` contract, slice 1) and the `OutputPolicy` fix, approved by David |
+| Version | **1.8** — 2026-12-02. v1.0 approved by David and distributed to the repository and the Claude Project; v1.1 adds DEC-013 (Phase 4 presentation decisions); v1.2 adds DEC-014 (intrusion `ALARM_SILENCED` event removed); v1.3 adds DEC-015 (Pi and broker ready for several homes, app for one home); v1.4 adds DEC-016 (app MQTT session handling); v1.5 adds DEC-017 (`CLAUDE.md` local only) and the work split by slice (§M.4); v1.6 adds DEC-018 (`BlockingQueue` contract and implementation) and the implementation status of 28 Nov; v1.7 adds DEC-019 (`AlarmLogic` contract, slice 1) and the `OutputPolicy` fix; v1.8 adds DEC-020 (thread base classes `WorkerThread`, `PeriodicThread`, `QueueThread<T>`, slice 2) and the implementation status of 2 Dec, approved by David |
 | Last consolidation | 2026-11-09 |
 | Maintained by | Claude, only with explicit approval from David Cardoso (see §O and `VIGILSYSTEM_GUIDELINES.md`) |
 | Team | Group 8 — David Cardoso (PG63873), Ana Sofia Cunha (A107017) |
@@ -46,7 +46,7 @@ Mandatory course requirements (§B.1) rank above every design decision. A confli
 ### 0.3 Rules for future conversations
 
 - Before proposing any architectural change, read §C, §E, §G and §N. Settled decisions are reopened only for a **new** problem, and only with David's authorization.
-- Decision identifiers: `DEC-001…DEC-012` (simplification review and consolidation, 8–9 Nov 2026); `D-01…D-51` (earlier design decisions, status in §G.3). DEC-013 (presentation, 9 Nov), DEC-014, DEC-015 and DEC-016 (14 Nov), DEC-017 (18 Nov), DEC-018 and DEC-019 (28 Nov) followed. New decisions continue at `DEC-020`.
+- Decision identifiers: `DEC-001…DEC-012` (simplification review and consolidation, 8–9 Nov 2026); `D-01…D-51` (earlier design decisions, status in §G.3). DEC-013 (presentation, 9 Nov), DEC-014, DEC-015 and DEC-016 (14 Nov), DEC-017 (18 Nov), DEC-018 and DEC-019 (28 Nov) and DEC-020 (2 Dec) followed. New decisions continue at `DEC-021`.
 - Slide numbers refer to the **88-slide Design deck of 8 Nov 2026** unless stated otherwise (see §L.4: the deck stored in the Claude Project is an older 61-slide version).
 
 ### 0.4 Sources reviewed for this consolidation
@@ -396,6 +396,8 @@ One C++17 process, `/usr/bin/vigil`, started by `/etc/init.d/S99vigil` as root (
 
 **Accepted trade-offs (DEC-003a).** No thread is activated directly by a hardware edge, and the former FIFO 70 band is gone. IR detection can take up to ≈ 200 ms (two 100 ms samples), irrelevant next to the 30 s entry delay. A failure of one sensor must not stop the sampling of the others.
 
+**Thread base classes (DEC-020).** `WorkerThread` owns the life cycle (`onStart()` → loop of `step()` + heartbeat → `onStop()`), the heartbeat, the error policy and the scheduling request (SCHED_FIFO with `PTHREAD_EXPLICIT_SCHED`; on `EPERM` the thread runs as SCHED_OTHER and `realtime()` is false). The three periodic threads derive from `PeriodicThread`: absolute `clock_nanosleep` on `CLOCK_MONOTONIC`, first tick at once, and a tick that runs late keeps the phase (missed releases are skipped and counted in `overruns()`). The two queue threads derive from `QueueThread<T>`: each step waits until `min(wakeAt(now), now + maxWait)`, with `maxWait` shorter than the heartbeat timeout, handles one item (or the timeout) in `onWake(item, now)`, and a closed and empty queue ends the thread. Each concrete thread is `final`, holds its own values of the table above and calls `stop()` in its destructor. `onStop()` exists at David's own request, for symmetry with `onStart()`.
+
 ### E.2 Queues and synchronisation
 
 - **EventQueue** (all threads → `AlarmControllerThread`) and **CommQueue** (controller and Paho callbacks → `CommThread`) are instances of `BlockingQueue<T>`: fixed capacity, `pthread_mutex` with `PTHREAD_PRIO_INHERIT`, `pthread_cond` on `CLOCK_MONOTONIC` (`pthread_condattr_setclock`), all inside the queue class (DEC-018).
@@ -408,7 +410,7 @@ One C++17 process, `/usr/bin/vigil`, started by `/etc/init.d/S99vigil` as root (
 
 | Package | Classes | Responsibility |
 |---|---|---|
-| `threads` | `WorkerThread` (abstract); `LocalInputThread`, `SafetySensorsThread`, `PowerMonitorThread`, `AlarmControllerThread`, `CommThread` | Scheduling only: wait, call components, heartbeat; one error policy (in `WorkerThread`) |
+| `threads` | `WorkerThread` (abstract); `PeriodicThread`, `QueueThread<T>` (abstract, DEC-020); `LocalInputThread`, `SafetySensorsThread`, `PowerMonitorThread`, `AlarmControllerThread`, `CommThread` | Scheduling only: wait, call components, heartbeat; one error policy (in `WorkerThread`) |
 | `logic` (no I/O, time injected) | `AlarmLogic` (coordinates, dispatches Fire first, holds deadlines and the network state field); `IntrusionFsm`; `FireFsm`; `PowerFsm`; `PinGuard` (lockout); `PinHasher`; `OutputPolicy` (state → desired outputs) | Rules |
 | `devices` | `DebouncedInput` (4 instances: IR1, IR2, MQ-2, button; parameters: confirmation samples, active level, warm-up); `KeypadScanner`; `PinEntry` (`#`, `*`, timeout, at most 8 digits); `PowerSupplyMonitor` (3-sample hysteresis, 6.7 V / 6.4 V) | Turn signals into facts |
 | `hw` | `IGpioInput`, `IGpioOutput`, `IPwm`, `IPowerSensor`; `GpioLines` (libgpiod v1), `PwmDevice` (`/dev/vigil_pwm`), `Ina219` (i2c-dev); simulated implementations | Hardware access |
@@ -417,7 +419,7 @@ One C++17 process, `/usr/bin/vigil`, started by `/etc/init.d/S99vigil` as root (
 | `net` | `IMessageTransport`; `MqttLink` (Paho, TLS, reconnection); `Protocol` (JSON, topic choice; topics built from `home_id`, DEC-015); `OutboxPublisher` (order, ≤ 5/s, mark SENT) | MQTT |
 | `core` | `BlockingQueue<T>`; `Event`; `CommCommand`; `HealthMonitor`; `Watchdog` | Infrastructure |
 
-About 35 types in total. Fallback **B−** (`AlarmLogic` as one class, ≈ 30 types) is declared but needs a new decision to be used.
+About 37 types in total (35 before the two thread bases of DEC-020). Fallback **B−** (`AlarmLogic` as one class, ≈ 30 types) is declared but needs a new decision to be used.
 
 **Dependency direction.** `logic` depends on nothing. `devices` and `outputs` depend on `hw` interfaces. `OutboxPublisher` depends on `IMessageTransport`. `main` is the composition root: it builds the real or the simulated implementations (`VIGIL_SIM`) and injects them through constructors.
 
@@ -523,9 +525,9 @@ The column set is approved (DEC-006); the exact DDL is the expected form and wil
 8. Power state decided silently by the first 3 samples; MQ-2 warm-up (60 s default) runs in parallel, without smoke events.
 9. `main` enters its 1 s supervision loop.
 
-**Supervision.** `HealthMonitor` compares every thread's last heartbeat with its timeout (1 / 1 / 3 / 3 / 10 s). All fresh → feed `/dev/watchdog`; otherwise stop feeding and the Pi resets after 15 s. An unexpected error (exception or impossible state) in a thread is logged by `WorkerThread`, the thread stops sending heartbeats, and the watchdog resets the Pi, which comes back in the restored state. There are no thread restarts.
+**Supervision.** `HealthMonitor` compares every thread's last heartbeat with its timeout (1 / 1 / 3 / 3 / 10 s). All fresh → feed `/dev/watchdog`; otherwise stop feeding and the Pi resets after 15 s. An unexpected error (exception or impossible state) in a thread is logged by `WorkerThread`, the thread stops sending heartbeats, and the watchdog resets the Pi, which comes back in the restored state. There are no thread restarts. A failed thread also sets `failed()`, which `HealthMonitor` checks besides the heartbeat, so the feeding stops at once (DEC-020).
 
-**Clean stop (SIGTERM from `S99vigil`).** Stop the threads, turn outputs off, close the database, close the watchdog with the magic character (disables it), and close the broker connection **without sending DISCONNECT**, so the broker publishes the Last Will at once (DEC-012, 12.1).
+**Clean stop (SIGTERM from `S99vigil`).** Stop the threads, turn outputs off, close the database, close the watchdog with the magic character (disables it), and close the broker connection **without sending DISCONNECT**, so the broker publishes the Last Will at once (DEC-012, 12.1). The queues are closed producers first, so each queue thread delivers every queued item and then ends by itself. Each thread's `onStop()` (added at David's own request, DEC-020) does only cleanup local to that thread; `main` keeps the order above.
 
 **Safe state** (≤ 6.4 V): see the Power FSM above; if mains returns before the HAT cuts power, `main` reboots the Pi (DEC-012, 12.2). Reason: with `poweroff`, if mains returned before the battery was empty, the halted Pi could stay off indefinitely (Work Log issue 7). **Condition:** the HAT must cut its output at full discharge and restore it when the charger returns; if the test fails, the decision returns to `poweroff` through a new decision.
 
@@ -591,7 +593,7 @@ If the professor asks why one of these classes has no interface, answer with thi
 |---|---|---|
 | Producer–Consumer | Input/sensor/power threads → EventQueue → controller; controller + Paho callbacks → CommQueue → `CommThread` | Many asynchronous sources, one deterministic decision maker; the controller never blocks on disk or network |
 | Monitor Object | `BlockingQueue<T>` (PI mutex + monotonic condition variable) | Thread-safe hand-over without priority inversion; wait until the next deadline |
-| Template Method | `WorkerThread`: wait → step() → heartbeat; one error policy | Same life cycle, heartbeat and error handling for the 5 threads |
+| Template Method | `WorkerThread`, with `PeriodicThread` and `QueueThread<T>` (DEC-020): wait → step() → heartbeat; one error policy | Same life cycle, heartbeat and error handling for the 5 threads; the bounded wait and the stop on a closed queue written once |
 | Pure FSM logic | `AlarmLogic` + `IntrusionFsm`, `FireFsm`, `PowerFsm`, `PinGuard` | Behaviour unit-tested on a laptop |
 | Adapter | `GpioLines`, `Ina219`, `PwmDevice`, `MqttLink`, `Database` | Hide C APIs; a libgpiod v1 → v2 change touches one class |
 | Composition Root | `main()` builds and injects real or simulated objects | Same code on the Pi and on the laptop |
@@ -631,6 +633,7 @@ All decisions below were approved by David Cardoso in the conversation of 8–9 
 | DEC-017 | `CLAUDE.md` in the repository | Local only — removed from git and ignored (commit `339cdf9`, 18 Nov); `README.md` is the repository entry point | Approved (18 Nov) |
 | DEC-018 | `BlockingQueue` contract and implementation | pthread primitives inside the queue; capacity in the constructor; non-blocking `tryPush`; `popUntil` + `tryPop`; `close()` drains; signal under the mutex; every pthread error checked | Approved (28 Nov) |
 | DEC-019 | `AlarmLogic` contract (slice 1) | One `handle(event, now)`; returns outputs + commands; status published when the snapshot changes and once after boot; beep-restore deadline held by `AlarmOutputs`; replies postponed to slice 6 | Approved (28 Nov) |
+| DEC-020 | Thread base classes (slice 2) | `WorkerThread` + `PeriodicThread` + `QueueThread<T>`; phase kept, overruns counted; SCHED_OTHER fallback on `EPERM`; `noexcept` run with one error policy; lock-free heartbeat; `final` threads stop in their destructor; values in each thread; `wakeAt` + `onWake`; one item per step; `onStop()` at David's own request | Approved (2 Dec) |
 
 ### G.2 Decision records
 
@@ -902,6 +905,31 @@ All decisions below were approved by David Cardoso in the conversation of 8–9 
 - **Affected.** §C.5, §E.2, §E.4, §G.1, §G.2, §J, §K.4, §M.1, §M.2, §M.3, Appendix B; `pi/include/vigil/logic/AlarmLogic.hpp`, `pi/src/logic/AlarmLogic.cpp`, `pi/include/vigil/core/CommCommand.hpp`, `pi/tests/test_alarm_logic.cpp`, `pi/CMakeLists.txt`, `pi/tests/CMakeLists.txt`. Implementation Guide: no change now (its §6 is already marked superseded; Guide v2 takes this contract). No slide changes (the control-loop flowchart's "until the next deadline, at most 1 s" stays true).
 - **Sources.** Conversation of 28 Nov 2026 (decision-by-decision review; study notes in `~/Embedded/AlarmLogic_NOTES.md`, outside the repository).
 
+#### DEC-020 — Thread base classes: `WorkerThread`, `PeriodicThread`, `QueueThread<T>` (slice 2)
+
+- **Problem.** §E.1, §E.3 and §F.4 fix the five threads (activation, priority, heartbeat timeout) and say that one abstract `WorkerThread` owns the life cycle and the error policy (Template Method). They do not say how one base serves both periodic and queue threads, what happens to a late periodic step, how SCHED_FIFO is requested without privilege, how exceptions, heartbeats, stop and destruction work, or what a queue thread implements. The 23 Nov draft outside the repository (DR-11) answered part of this against an older queue API.
+- **Current solution.** No thread code in the repository. The draft `~/Embedded/WorkerThread.hpp` had one class where `period == 0` meant "`step()` waits by itself".
+- **Decision (David, 2 Dec 2026, choice by choice)** — Status: approved.
+
+  | # | Topic | Choice | Main reason / rejected alternatives |
+  |---|---|---|---|
+  | 1 | Structure | Three abstract classes: `WorkerThread` (life cycle, heartbeat, error policy, start/stop) and two bases derived from it, `PeriodicThread` (periodic sleep → `tick(now)`) and `QueueThread<T>` (queue wait → `onWake`). Both implement `step()` as `final`; every concrete thread derives from one of them | David leaned to this option. The two safety rules of a queue thread live in one place: the wait is bounded, so the heartbeat is never late; a closed and empty queue ends the thread, which otherwise would busy-loop at FIFO 80 with a fresh heartbeat the watchdog cannot detect. `period` and `overruns()` exist only where they mean something. Claude first recommended one class, assuming `QueueThread` would be empty, and revised the recommendation once it was clear that it owns the wait. Rejected: one class with `period == 0` (the two rules repeated in two subclasses, the mode only documented); each thread with its own loop (error policy repeated, contradicts DEC-004 4.2 b) |
+  | 2 | Late periodic step | Keep the phase: skip the releases already passed and count them as overruns (`overruns()`) | No burst of back-to-back ticks at high priority when the system is already late; samples stay evenly spaced, so debouncing measures the right time; numbers for §K.3. Rejected: catch up in a burst; `next = now + period` (drift, phase lost) |
+  | 3 | First tick | At once; `t0` is read inside the thread after `onStart()` | Debounce baselines and the three power samples start immediately; early heartbeat; a slow `onStart()` is not counted as an overrun. Rejected: first tick one period later; a common time grid (random delay of up to one period) |
+  | 4 | No SCHED_FIFO privilege | `PTHREAD_EXPLICIT_SCHED` + SCHED_FIFO; on `EPERM` the thread is created as SCHED_OTHER, a warning goes to syslog and `realtime()` is false; any other error → `std::system_error`. The priority range is checked in the constructor | Never refuse to start (§E.7); the laptop tests run without root. Without `PTHREAD_EXPLICIT_SCHED` the policy would be inherited from `main` silently. Rejected: always fail (tests need root); a compile-time choice (build flag in `threads`, FIFO path untestable on the laptop) |
+  | 5 | Unexpected exceptions | `run()` is `noexcept` and catches `std::exception` and `...`: syslog with the thread name, `failed()` becomes true, the thread ends (no more heartbeats → watchdog reset). `pthread_cancel` is never used | An exception crossing the `pthread_create` boundary terminates the whole process. With this choice the other threads keep working until the reset and the log names the failing thread. Rejected: let it escape; restart the thread or continue the loop (DEC-004); `abort()` at once (stops every thread, same reset time); a `FAULT(THREAD)` event (design change, kept as a suggestion in §M.3); error codes instead of exceptions (the queue and the standard library throw anyway). Slice 7: `HealthMonitor` also checks `failed()`, so the feeding stops at once |
+  | 6 | Heartbeat | Monotonic time stored as `std::atomic<Clock::rep>` (lock-free, checked by `static_assert`), written by the base after every step, set in `start()`, `memory_order_relaxed` | `main` compares `now − last` with the timeout and keeps no state; `std::atomic<Time>` may hide a lock that a FIFO thread and `main` would share without priority inheritance; setting it in `start()` gives each thread one full timeout for `onStart()` and its first step. Rejected: a step counter; `beat()` called by the subclass; a mutex; a heartbeat queue |
+  | 7 | Stop and destruction | `requestStop()` (flag), `join()`, `stop()` (both; idempotent). `join()` from the thread itself → `std::logic_error`. Concrete threads are `final` and call `stop()` in their own destructor; destroying a started, unjoined `WorkerThread` → syslog + `abort()` | Derived parts are destroyed first, so a join in the base destructor would be undefined behaviour; RAII stops the threads on every path, including an exception in `main`; the same rule as a joinable `std::thread`. Stop latency: at most one period or `maxWait`. Rejected: the owner always calls `stop()`; join in the base destructor; detach; composition (reopens choice 1) |
+  | 8 | Configuration | Each concrete thread holds its own values (§E.1, §E.8) and passes `WorkerConfig { name, policy, priority, heartbeatTimeout }` plus `period`, or the queue and `maxWait`. The constructors check: name 1–15 characters; SCHED_OTHER → priority 0; SCHED_FIFO within `sched_get_priority_min/max`; timeout > 0; `0 < period < timeout`; `0 < maxWait < timeout` | **Chosen by David.** Claude recommended one table header passed by `main` (one place to compare with §E.1, short values in tests). Accepted consequence: tests of the concrete threads use the real periods and waits (a controller timeout test takes up to 1 s; the intrusion delays come from `IntrusionConfig` and stay short). Rejected: values in `vigil.conf` (not approved, §E.8) |
+  | 9 | Queue-thread hooks | `wakeAt(now)` (default `Time::max()`, so only `maxWait` applies) and `onWake(std::optional<T> item, now)`, with `now` read after waking | One entry point with the shape of `AlarmLogic::handle` (DEC-019 2a): the controller passes `item.value_or(Event{})`; the work `CommThread` does on every wake-up (outbox, reconnection backoff) stays in one place. Rejected: `onItem` + `onTimeout`; a "timeout item" `T{}` (no meaningful empty `CommCommand`) |
+  | 10 | Batching | One item per step; while items are queued, the next `popUntil` returns at once | `AlarmOutputs::apply()` plays a beep only when it receives it, so one `apply()` per batch would lose a key beep; every item gets its own heartbeat; no long steps. A transactional batch in `CommThread` is a slice-5 option, only if needed. Rejected: the base drains the queue in one step; a batch with one `apply()` |
+  | 11 | `onStop()` | Virtual, empty by default; called once inside the thread when the loop ends normally (`requestStop()` or a closed and empty queue); never after a failure, including a failed `onStart()`; an exception in it follows the error policy. Only for cleanup local to the thread: `main` keeps the global stop order (§E.7) | **Requested by David himself**, for symmetry with `onStart()` ("always have the inverse"). Claude recommended leaving it out until a thread needed it (cleanup by `main` after `join()`, which gives a happens-before relation); David said he would accept it in slice 6 if it were proposed there, and chose to add it now |
+
+- **SOLID.** S: the bases only schedule, wait and supervise; rules stay in `logic` and the global stop order in `main`. O: a new thread is a new subclass, with no change to the bases. L: every thread honours the same life cycle, heartbeat, error and stop contract (evidence for §F.2). I: each level receives only what it uses (`period` or `maxWait`); `main` sees only `lastHeartbeat()`, `heartbeatTimeout()`, `failed()` and `realtime()`. D: `QueueThread<T>` depends only on `BlockingQueue<T>`; `logic` includes nothing from `threads`. Cost: two more abstract types in `threads` (+2 boxes in the class diagram).
+- **Consequences.** `LocalInputThread`, `SafetySensorsThread` (Ana) and `PowerMonitorThread` derive from `PeriodicThread`; `AlarmControllerThread` and `CommThread` derive from `QueueThread<T>`. The clean stop closes the queues, producers first, instead of relying on `requestStop()`, so every queued item is delivered. `HealthMonitor` checks `failed()` (slice 7). The slide 47 flowchart text and the class diagrams change (`DESIGN_DECK_CHANGES.md` v1.4). The `WorkerThread` of the 23 Nov draft is superseded (DR-11).
+- **Affected.** §E.1, §E.3, §E.7, §F.4, §G.1, §G.2, §J, §J.1 (DR-11), §K.4, §M.1, §M.2, §M.3, §M.4, Appendix B; `pi/include/vigil/threads/WorkerThread.hpp`, `PeriodicThread.hpp`, `QueueThread.hpp`, `pi/src/threads/WorkerThread.cpp`, `PeriodicThread.cpp`, `pi/tests/test_worker_thread.cpp`, `test_periodic_thread.cpp`, `test_queue_thread.cpp`, `pi/CMakeLists.txt`, `pi/tests/CMakeLists.txt`; `docs/presentation/DESIGN_DECK_CHANGES.md` (new slides 38, 39, 47, 58). Implementation Guide: no change now (Guide v2 takes this contract).
+- **Sources.** Conversation of 2 Dec 2026 (decision-by-decision review; study notes in `~/Embedded/WorkerThread_NOTES.md`, outside the repository).
+
 ### G.3 Earlier decisions D-01…D-51 (Implementation Guide §17, 4 Nov 2026)
 
 | ID | Topic | Status now |
@@ -1093,24 +1121,25 @@ TLS protects each hop separately; the broker can read `cmd` payloads, including 
 
 ---
 
-## J. Implementation status (evidence as of 28 Nov 2026)
+## J. Implementation status (evidence as of 2 Dec 2026)
 
 | Subsystem | Status | Evidence |
 |---|---|---|
-| Repository skeleton | **Implemented** | `~/VigilSystem`, 2 commits on 4 Nov ("Add implementation guide and CLAUDE.md"; "Add project skeleton…"). **No git remote configured** |
+| Repository skeleton | **Implemented** | `~/VigilSystem`, 2 commits on 4 Nov ("Add implementation guide and CLAUDE.md"; "Add project skeleton…"). Remote `origin` on GitHub configured **[VERIFIED 2 Dec: `git remote -v`]** |
 | Local Mosquitto test broker + `cloud/test-broker.sh` (13 checks) | **Implemented, tested on the laptop** | Scripts and configuration in `cloud/`; used successfully by the 5 Nov prototype demo **[VERIFIED: files; demo results recorded in `staging/threads-class/README.md`]** |
 | EMQX Serverless deployment and ACL | **In progress / unknown** | Guide §3.1 (4 Nov): deployment started, steps A3–A5 probably not done. Not checked now (`secrets/` not opened) |
 | Buildroot configuration and overlay | **Implemented** | `buildroot/configs/`, `buildroot/overlay/` (S40wifi, S99vigil, chrony). A build output folder exists in `~/buildroot/buildroot-2026.08/output/` **[UNVERIFIED: image content and boot on the Pi]**. Pending: BR2_EXTERNAL packages, `config.txt`, `rt-tests`/`stress-ng`, choose Dropbear or OpenSSH |
-| Pi application (`pi/`) — `core` (`Time`, `Event`, `CommCommand`, `BlockingQueue`, `PosixTime`), `IntrusionFsm` and `AlarmLogic` (slice 1, DEC-019) | **Implemented, tested (L1, laptop)** | 60/60 GoogleTest cases pass on the laptop (28 Nov): 20 `BlockingQueue`/`PosixTime`, 20 `IntrusionFsm`, 15 `AlarmLogic`, 5 core types. `BlockingQueue` tests also clean under ThreadSanitizer and with 20× repetition. Four `IntrusionFsm` bugs fixed on 28 Nov. **Working tree, not yet committed** on 28 Nov; earlier work in commits `ecdd043`…`922964f` |
+| Pi application (`pi/`) — `core` (`Time`, `Event`, `CommCommand`, `BlockingQueue`, `PosixTime`), `IntrusionFsm` and `AlarmLogic` (slice 1, DEC-019) | **Implemented, tested (L1, laptop)** | 60/60 GoogleTest cases pass on the laptop (28 Nov): 20 `BlockingQueue`/`PosixTime`, 20 `IntrusionFsm`, 15 `AlarmLogic`, 5 core types. `BlockingQueue` tests also clean under ThreadSanitizer and with 20× repetition. Four `IntrusionFsm` bugs fixed on 28 Nov. Committed in `ff414a9` (28 Nov); earlier work in commits `ecdd043`…`922964f` |
 | Pi application — `OutputPolicy`, `AlarmOutputs`, `Tones`, `DebouncedInput` | **Implemented (Ana), compiles; no own tests yet** | Added to `vigil_core` in `pi/CMakeLists.txt` on 28 Nov; the duplicate `OutputInputs` struct was removed from `States.hpp` (the one in `OutputPolicy.hpp` is used). `OutputPolicy` bug fixed on 28 Nov by David (the entry warning played in EXIT_DELAY instead of ENTRY_DELAY); `OutputPolicy` is now covered indirectly by the `AlarmLogic` tests. Ana to be informed |
-| Pi application — threads (`WorkerThread` and the five threads), `main` | **Not started in the repository** (`main` is a placeholder) | A first slice-2 draft exists outside the repository (DR-11) |
+| Pi application — thread base classes `WorkerThread`, `PeriodicThread`, `QueueThread<T>` (slice 2, DEC-020) | **Implemented, tested (L1, laptop)** | 30 GoogleTest cases (2 Dec): 15 `WorkerThread` (one death test), 5 `PeriodicThread`, 10 `QueueThread<T>`; clean under ThreadSanitizer and with 20× repetition; cross-compiles for aarch64. Real SCHED_FIFO not tested (laptop, no root). **Working tree, not yet committed** on 2 Dec |
+| Pi application — the five concrete threads, `main` | **Not started in the repository** (`main` is a placeholder) | A slice-2 draft of `AlarmControllerThread` and `SafetySensorsThread` exists outside the repository (DR-11) |
 | Laptop prototype `staging/threads-class/` (5 Nov) | **Prototype of the superseded architecture; not committed; not integrated** | 69 unit tests passed and 8 demo checks on the laptop with simulated hardware and Mosquitto (5 Nov). Contains core queues, `WorkerThread`, `NetworkMQTTThread` + `MqttClient` (TLS, Last Will, backoff), `Protocol`, stub controller, `LocalInputThread`, `MQ2SensorThread`, `IRSensorsThread`, `PowerMonitorThread` with a fake INA219, simulated board. `GpioLines` (libgpiod v1) and `Ina219` written but **never compiled** |
 | `AlarmLogic` fire, power and PIN parts (slices 3–5), storage + outbox, `OutboxPublisher`, `HealthMonitor`/watchdog | **Not started** | — |
 | `vigil_pwm` driver + overlay | **Not started** (`driver/` empty) | — |
 | Android app | **Not started** (`app/` empty) | A Figma Make prototype exists according to the GUI document **[UNVERIFIED: not in the repository]** |
 | Hardware | **Not assembled, not validated** | Owned: Pi, red LED, RGB LED, speaker, 2 IR, breadboard, microSD. Rest ordered the week of 9 Nov |
-| Design presentation | **88-slide deck (8 Nov) not yet updated** | Phase 4 decided (DEC-013); change plan v1.1 ready (`docs/presentation/DESIGN_DECK_CHANGES.md`, 71 slides); no slide edited yet |
-| Documentation | **Consolidated** (9 Nov; updated 14, 18 and 28 Nov) | Master Context v1.6, Guidelines v1.3, `CLAUDE.md` (local only since 18 Nov, DEC-017), `README.md`, hardware specification v2, Guide validity box and `docs/archive/` in the repository; mirror under `VigilSystem/` in the Claude Project; old Project documents removed. The Project instructions and the global working rules (`PASTE_IN_TEXTS.md`) were pasted by David (confirmed 14 Nov) |
+| Design presentation | **88-slide deck (8 Nov) not yet updated** | Phase 4 decided (DEC-013); change plan v1.4 ready (`docs/presentation/DESIGN_DECK_CHANGES.md`, 71 slides); no slide edited yet |
+| Documentation | **Consolidated** (9 Nov; updated 14, 18 and 28 Nov and 2 Dec) | Master Context v1.8, Guidelines v1.3, `CLAUDE.md` (local only since 18 Nov, DEC-017), `README.md`, hardware specification v2, Guide validity box and `docs/archive/` in the repository; mirror under `VigilSystem/` in the Claude Project; old Project documents removed. The Project instructions and the global working rules (`PASTE_IN_TEXTS.md`) were pasted by David (confirmed 14 Nov) |
 
 ### J.1 Discrepancies between code/documents and the approved design
 
@@ -1126,7 +1155,7 @@ TLS protects each hop separately; the broker can read `cmd` payloads, including 
 | DR-8 | Implementation Guide (§6.6, §10.4/§10.7 ordering, app texts table) still has `ALARM_SILENCED (INTRUSION)` | **Resolved 2026-11-14:** the references are marked as removed in the Guide (validity box note added); `DESIGN_DECK_CHANGES.md` v1.2 lists the slide actions |
 | DR-9 | Repository configuration still uses the shared users `vigil-device` / `vigil-app` and only `home1` (DEC-015): `cloud/emqx/acl-rules.md`, `cloud/mosquitto/acl` and `passwd`, `cloud/README.md`, `cloud/emqx/emqx.env.example`, `cloud/test-broker.sh` (no cross-home check), `buildroot/overlay/etc/vigil/broker.conf.example` (`client_id` and `username` written in it), and the files in `secrets/` | Separate implementation batch: rename the users to `vigil-device-home1` / `vigil-app-home1`, add `home2` test users for the AT-16 isolation case, regenerate the Mosquitto `passwd` (needs the passwords in `secrets/`, done by David), update the EMQX console. Left unchanged on 14 Nov so the working test broker is not broken |
 | DR-10 | Implementation Guide §10.1–§10.3, §11 and §13 describe one home with shared users | Validity box note added 2026-11-14 (DEC-015) |
-| DR-11 | A first slice-2 draft written on 23 Nov outside the repository (`~/Embedded`: `WorkerThread`, `AlarmControllerThread`, `SafetySensorsThread` and their tests) uses an older queue API (`popFor`, `size()`, signal after unlocking) | Rewrite it in the repository against the DEC-018 contract, decision by decision, as was done for `BlockingQueue` |
+| DR-11 | A first slice-2 draft written on 23 Nov outside the repository (`~/Embedded`: `WorkerThread`, `AlarmControllerThread`, `SafetySensorsThread` and their tests) uses an older queue API (`popFor`, `size()`, signal after unlocking) | Rewrite it in the repository against the DEC-018 contract, decision by decision, as was done for `BlockingQueue`. **Partly resolved 2 Dec:** `WorkerThread` rewritten as `WorkerThread` + `PeriodicThread` + `QueueThread<T>` (DEC-020); the draft `WorkerThread` is superseded. Remaining: `AlarmControllerThread` (David) and `SafetySensorsThread` (Ana) |
 
 ---
 
@@ -1182,7 +1211,7 @@ Every Analysis requirement is covered by at least one acceptance test. The full 
 ### K.4 Results so far and limitations
 
 - **No acceptance test has been run.** The only results are the 69 laptop unit tests and 8 demo checks of the superseded-architecture prototype (5 Nov); they are not acceptance evidence.
-- **L1 in the repository (28 Nov):** 60/60 GoogleTest cases pass on the laptop (`BlockingQueue`/`PosixTime` 20, `IntrusionFsm` 20, `AlarmLogic` 15, core types 5). The `BlockingQueue` tests are also clean under ThreadSanitizer and with 20× repetition (4 in parallel). Nothing has run on the Pi yet. Not unit-testable by design (DEC-018): that the mutex really has priority inheritance and the condition variable really uses `CLOCK_MONOTONIC`.
+- **L1 in the repository (2 Dec):** 90/90 GoogleTest cases pass on the laptop (`BlockingQueue`/`PosixTime` 20, `IntrusionFsm` 20, `AlarmLogic` 15, core types 5, `WorkerThread` 15, `PeriodicThread` 5, `QueueThread<T>` 10). All are also clean under ThreadSanitizer (5 repetitions; on kernel 6.x the test binary must run under `setarch -R`) and with 20× repetition (4 in parallel); the library cross-compiles for aarch64. The thread tests use wide timing tolerances; real SCHED_FIFO and the timing figures are L3. Nothing has run on the Pi yet. Not unit-testable by design (DEC-018): that the mutex really has priority inheritance and the condition variable really uses `CLOCK_MONOTONIC`.
 - AT-19 is feasible only at L2 (a libgpiod read failure cannot easily be caused on the Pi).
 - AT-18 needs a way to block one thread in a test build (for example a signal enabled only in that build).
 - AT-12 doubles as the verification of the safe-state condition (HAT cuts and restores power).
@@ -1224,7 +1253,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 | 88 slides, 8 Nov 2026 | Team's working copy; uploaded to the conversation of 8 Nov | **Current baseline** for every slide number in this document |
 | 61 slides, 2 Nov | Claude Project (`G8_VigilSystem_D_Presentation.pptx`) | Outdated — to be replaced by David |
 | 61 slides, 3 Nov | Repo `docs/design/G8_VigilSystem_D_Presentation.pdf` | Outdated |
-| 71 slides (target) | `docs/presentation/DESIGN_DECK_CHANGES.md` v1.3 | Result of DEC-013; not yet produced |
+| 71 slides (target) | `docs/presentation/DESIGN_DECK_CHANGES.md` v1.4 | Result of DEC-013; not yet produced |
 
 ### L.5 What goes where (DEC-013)
 
@@ -1232,7 +1261,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 - **Report, not the deck:** the full test catalogue (DEC-013, P4-2). The interface and message tables stay in the deck (condensed per P4-3; all 17 data and communication slides kept, P4-4).
 - **Never presented:** battery %, `battery_pct`; power alerts at boot; database backup/restore; `get_events`/history sync; reconnection summary ("N alerts received"); Wi-Fi loss ≤ 2 s; thread restarts by a supervisor; RGB fault blink; power-off on critical battery; measurement equipment or "tests in the laboratory" (DEC-008, 8.3); where SOLID is not applied and the claim "new event = EventType value" (DEC-009); summaries or justification lines about differences from the Analysis (DEC-013, P4-6).
 - **Readiness for several homes (DEC-015, 15.6):** not changed in the slides — topics and examples keep `home1`, and the AT-16 row keeps its current text. New documents, diagrams and code use `<home_id>`.
-- **Change list:** `docs/presentation/DESIGN_DECK_CHANGES.md` v1.3 (English): new order (71 slides), the action for each of the 88 old slides, ready-to-paste text for new and merged slides, diagram list D1–D30 and the final checklist. It replaces the earlier Portuguese change list (archived).
+- **Change list:** `docs/presentation/DESIGN_DECK_CHANGES.md` v1.4 (English): new order (71 slides), the action for each of the 88 old slides, ready-to-paste text for new and merged slides, diagram list D1–D30 and the final checklist. It replaces the earlier Portuguese change list (archived).
 - **How the deck is edited (DEC-013, P4-8/P4-9):** Claude edits text and tables only in batches David authorizes, and only on the slides named in each batch; Claude drafts the diagrams in draw.io and the team reviews them; the team does layout and images. The Gantt slide is not updated.
 
 ---
@@ -1248,7 +1277,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 | Presentation | Execute `DESIGN_DECK_CHANGES.md` (71 slides) in batches; Claude drafts diagrams D1–D30 in draw.io | David's authorization of each batch (DEC-013, P4-9) |
 | Presentation | Upload the 88-slide deck to the Project; export a new PDF to `docs/design/` | David |
 | Hardware | Order the parts (week of 9 Nov); measure the IR output now; on arrival test the HAT first (`0x42`, current sign, cut/restore at discharge); breadboard bring-up; protoboard; enclosure | Purchases |
-| Software | `AlarmControllerThread` resends the latest `PublishStatus` when the CommQueue refused it; Paho callbacks catch exceptions from the queues (both DEC-018); `AlarmOutputs::nextRestore()` and the controller wake-up at `min(logic.nextDeadline(), outputs.nextRestore(), now + 1 s)` (DEC-019) | Slice 2 (controller; `AlarmOutputs` with Ana); slice 6 (MQTT) |
+| Software | `AlarmControllerThread` resends the latest `PublishStatus` when the CommQueue refused it; Paho callbacks catch exceptions from the queues (both DEC-018); `AlarmOutputs::nextRestore()` and the controller wake-up at `min(logic.nextDeadline(), outputs.nextRestore(), now + 1 s)` (DEC-019); `HealthMonitor` also checks `WorkerThread::failed()`, and `CommThread` may batch SQLite writes in one transaction if needed (both DEC-020) | Slice 2 (controller; `AlarmOutputs` with Ana); slice 5 (Comm); slice 6 (MQTT); slice 7 (`HealthMonitor`) |
 | Software | Refactor the prototype into the approved structure (DR-1, DR-2, DR-11); `AlarmLogic` fire, PIN and power parts with L1 tests (slices 3–5); `Reply` (slice 6, DEC-019); `EventStore`/`PinStore`/outbox; `MqttLink`/`OutboxPublisher`/`Protocol`; `OutputPolicy`/`AlarmOutputs`; `HealthMonitor`/`Watchdog`/`main` | Guide v2 sections |
 | Driver | Overlay + `probe()` + constant tone first; then the sequence player and its tests | Pi + speaker (owned) |
 | Platform | BR2_EXTERNAL packages, `config.txt`, `rt-tests`/`stress-ng`, one SSH server, root password | — |
@@ -1261,14 +1290,16 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 1. Authorization of each deck-editing batch and each diagram draft (DEC-013, P4-8/P4-9).
 2. Implementation roadmap update (Guide §19 is obsolete). The Gantt slide stays as it is (DEC-013).
 3. Ana's agreement on the two changes to her area from DEC-019: the `OutputPolicy` fix (entry warning in ENTRY_DELAY, already applied) and the new `AlarmOutputs::nextRestore()` query (slice 2).
+4. Inform Ana of DEC-020: her `SafetySensorsThread` (and later `LocalInputThread` and `PowerMonitorThread`) derives from `PeriodicThread` and writes only `tick(now)`; the `WorkerThread` of the 23 Nov draft is superseded.
 
 ### M.3 Suggestions (not approved)
 
-- Add a private git remote (backup, and access for Ana).
+- Add a private git remote (backup, and access for Ana). **Partly done:** a remote `origin` on GitHub exists (seen 2 Dec); whether it is private and whether Ana has access is **[UNVERIFIED]**.
 - Ask Ana to review DEC-001…DEC-013 and this document.
 - Re-plan the implementation milestones against the Gantt (implementation until ≈ 27 Dec 2026, verification ≈ 1–15 Jan 2027).
 - Add `-Werror=unused-value -Werror=implicit-fallthrough` to the compile options: these two warnings pointed at two of the four `IntrusionFsm` bugs fixed on 28 Nov.
 - For slice 6: carry a command's `request_id` through the EventQueue as a small numeric reference (`std::uint32_t requestRef`), with `CommThread` keeping the table reference → `request_id`, so `Event` stays small and allocation-free (raised during DEC-019, choice 5; not decided).
+- A `FAULT(THREAD)` event, so the app learns that a thread failed before the watchdog reset (raised during DEC-020, choice 5, option E; it would add an event type and a dependency of the thread bases on the EventQueue, and does not work when the controller itself fails; not decided).
 
 ### M.4 Work split by slice (18 Nov 2026)
 
@@ -1277,7 +1308,7 @@ The implementation is built in vertical slices. Each slice ends at an integratio
 | Slice | David | Ana | Integration point |
 |---|---|---|---|
 | 1 — Intrusion, no threads | `IntrusionFsm`, `AlarmLogic` (minimal) | `SimGpio`, `DebouncedInput`, `SimPwm`, `OutputPolicy`, `AlarmOutputs` | Together: simple loop in `main`. Door opens → intrusion tone |
-| 2 — Concurrency | `BlockingQueue<T>`, `WorkerThread`, `AlarmControllerThread` | `SafetySensorsThread` | 2 threads + EventQueue working |
+| 2 — Concurrency | `BlockingQueue<T>`, `WorkerThread` (with `PeriodicThread`, `QueueThread<T>`, DEC-020), `AlarmControllerThread` | `SafetySensorsThread` | 2 threads + EventQueue working |
 | 3 — Fire | `FireFsm` | MQ-2 in `DebouncedInput` (5 readings, warm-up); fire tone sequences | Smoke → `FIRE_ALARM`; fire has priority |
 | 4 — PIN and keypad | `PinGuard`, `PinHasher` | `KeypadScanner`, `PinEntry`, `LocalInputThread` | PIN on the keypad disarms; lockout |
 | 5 | **Persistence:** `Database`, `EventStore`, `PinStore`, `CommThread` | **Power** (formerly slice 7): `IPowerSensor` + simulated INA219, `PowerSupplyMonitor`, `PowerFsm`, `PowerMonitorThread`, RGB | Events stored; simulated power failures |
@@ -1393,6 +1424,8 @@ VigilSystem/                                  (repository = canonical copy; Clau
 | `home_id` | Identifier of one home in `vigil.conf` (default `home1`); used in the topics `vigil/<home_id>/…` and the MQTT usernames (DEC-015) |
 | Safe state | Below 6.4 V: SHUTDOWN alert, database closed, system keeps running until the HAT cuts power |
 | Deadline | A point in time held by `AlarmLogic` (exit, entry, silence, lockout) or by `AlarmOutputs` (warning restore after a beep, DEC-019) |
+| Heartbeat | Monotonic time of a thread's last loop iteration, read by `main` and compared with that thread's timeout (DEC-020) |
+| Overrun | A periodic release skipped because the previous tick ran past it; counted by `PeriodicThread::overruns()` (DEC-020) |
 | Composition root | `main()`, where real or simulated objects are created and injected |
 | Degraded mode | Running with a failed component after one FAULT alert |
 | Last Will | Message the broker publishes when the Pi disappears without a normal disconnect |
@@ -1411,3 +1444,4 @@ VigilSystem/                                  (repository = canonical copy; Clau
 | 1.5 | 2026-11-18 | DEC-017 (`CLAUDE.md` removed from git, kept local): header, §G.1, §J (Documentation row), Appendix A. `README.md` and `VIGILSYSTEM_GUIDELINES.md` v1.2 updated in the same batch. New §M.4 (work split by slice between David and Ana) | David |
 | 1.6 | 2026-11-28 | DEC-018 (`BlockingQueue` contract and implementation): header, §0.3, §E.2, §G.1, §G.2, §J (status as of 28 Nov: `core`, `IntrusionFsm`, Ana's output and device classes, threads), §J.1 (DR-11), §K.4 (L1 results), §M.1, §M.3 (`-Werror` suggestion), §N.1 (N-15). `VIGILSYSTEM_GUIDELINES.md` v1.3 updated in the same batch (§6: namespace style, no document references in code comments) | David |
 | 1.7 | 2026-11-28 | DEC-019 (`AlarmLogic` contract, slice 1): header, §0.3, §C.5, §E.2, §E.4, §G.1, §G.2, §J (`AlarmLogic` implemented; `OutputPolicy` fix), §K.4 (60/60), §M.1, §M.2 (Ana's agreement), §M.3 (`requestRef` suggestion), Appendix B | David |
+| 1.8 | 2026-12-02 | DEC-020 (thread base classes, slice 2; `onStop()` recorded as David's own request): header, §0.3, §E.1, §E.3, §E.7, §F.4, §G.1, §G.2, §J (status as of 2 Dec: thread bases implemented; `ff414a9` committed; remote configured; documentation and change-plan versions), §J.1 (DR-11 partly resolved), §K.4 (90/90), §L.4 and §L.5 (change plan v1.4), §M.1, §M.2 (inform Ana), §M.3 (`FAULT(THREAD)` suggestion; git remote partly done), §M.4, Appendix B. `DESIGN_DECK_CHANGES.md` v1.4 updated in the same batch | David |
