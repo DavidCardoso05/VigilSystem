@@ -4,7 +4,8 @@
  * Phase 2: bind to the device-tree node and play one constant tone.
  */
 
-#include <linux/module.h>
+ //isto aparece a dar erros porque pertence ao kernel da pi
+#include <linux/module.h> 
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pwm.h>
