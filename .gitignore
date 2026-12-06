@@ -65,3 +65,13 @@ Claude outputs/
 
 # --- Local Claude Code instructions (kept locally, not published) ---
 CLAUDE.md
+
+# Linux driver build output
+driver/*.o
+driver/*.ko
+driver/*.mod
+driver/*.mod.c
+driver/.*.cmd
+driver/modules.order
+driver/Module.symvers
+*.dtbo

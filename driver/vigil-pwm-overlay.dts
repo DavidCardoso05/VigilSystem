@@ -1,0 +1,41 @@
+/dts-v1/;
+/plugin/;
+
+/ {
+    compatible = "brcm,bcm2711";
+
+    /* GPIO18 -> PWM0 (ALT5, speaker) and GPIO13 -> PWM1 (ALT0, red LED). GPIO19 stays free. */
+    fragment@0 {
+        target = <&gpio>;
+        __overlay__ {
+            vigil_pwm_pins: vigil_pwm_pins {
+                brcm,pins = <18 13>;
+                brcm,function = <2 4>;
+            };
+        };
+    };
+
+    /* Enable the SoC PWM controller (pwm-bcm2835) on those two pins. */
+    fragment@1 {
+        target = <&pwm>;
+        __overlay__ {
+            pinctrl-names = "default";
+            pinctrl-0 = <&vigil_pwm_pins>;
+            assigned-clock-rates = <100000000>;
+            status = "okay";
+        };
+    };
+
+    /* Our own device: the vigil_pwm platform driver binds to this node. */
+    fragment@2 {
+        target-path = "/";
+        __overlay__ {
+            vigil_pwm {
+                compatible = "esrg,vigil-pwm";
+                pwms = <&pwm 0 1000000 0>, <&pwm 1 1000000 0>;
+                pwm-names = "speaker", "redled";
+                status = "okay";
+            };
+        };
+    };
+};
