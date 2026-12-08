@@ -124,6 +124,32 @@ TEST(BlockingQueue, HighWaterRecordsPeakAndNeverDrops) {
     EXPECT_EQ(q.highWater(), 4u);
 }
 
+TEST(BlockingQueue, RejectedStartsAtZero) {
+    BlockingQueue<int> q{2};
+    EXPECT_EQ(q.rejected(), 0u);
+    q.tryPush(1);
+    q.tryPush(2);                  // accepted pushes do not count
+    q.tryPop();
+    EXPECT_EQ(q.rejected(), 0u);
+}
+
+TEST(BlockingQueue, RejectedCountsFullAndClosedPushes) {
+    BlockingQueue<int> q{1};
+    ASSERT_TRUE(q.tryPush(1));
+    EXPECT_FALSE(q.tryPush(2));    // full
+    EXPECT_FALSE(q.tryPush(3));    // still full
+    EXPECT_EQ(q.rejected(), 2u);
+
+    q.tryPop();
+    ASSERT_TRUE(q.tryPush(4));     // room again: not counted
+    EXPECT_EQ(q.rejected(), 2u);
+
+    q.close();
+    q.tryPop();                    // empty and closed
+    EXPECT_FALSE(q.tryPush(5));    // closed
+    EXPECT_EQ(q.rejected(), 3u);
+}
+
 // ---- time ---------------------------------------------------------------------------
 
 TEST(BlockingQueue, PopUntilTimesOutNotBeforeTheDeadline) {

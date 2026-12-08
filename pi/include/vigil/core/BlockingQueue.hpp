@@ -11,8 +11,13 @@
 //  - pthread condition variable on CLOCK_MONOTONIC: popUntil() waits until an absolute
 //    deadline that NTP or wall-clock changes cannot move.
 //
-// Producers never block: tryPush() returns false when the queue is full or closed, and the
-// caller counts and logs the loss. The alarm path never waits for a slower consumer.
+// Producers never block: tryPush() returns false when the queue is full or closed. The
+// alarm path never waits for a slower consumer. The queue counts every refused push
+// (rejected()), so producers do no logging of their own: syslog() can block and takes a
+// glibc lock without priority inheritance, so it stays out of the real-time threads.
+// main reads rejected() in its 1 s loop and logs any growth, once per episode. The
+// producer still decides what a refusal means (AlarmControllerThread resends the latest
+// status; a lost log event stays lost).
 //
 // Errors: every pthread call is checked. A failure throws std::system_error, which the
 // WorkerThread error policy turns into a log entry and a watchdog reset.
@@ -23,6 +28,7 @@
 
 #include <cerrno>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <optional>
 #include <stdexcept>
@@ -73,6 +79,10 @@ public:
     // Used to check the capacity margin in the real-time measurements on the Pi.
     std::size_t highWater() const;
 
+    // Pushes refused (queue full or closed) since construction. Only grows.
+    // Read by main, which logs growth once per episode (the producers never log).
+    std::uint64_t rejected() const;
+
 private:
     // RAII lock: the mutex is released on every exit path, including exceptions.
     class Lock {
@@ -107,6 +117,7 @@ private:
     std::size_t head_ = 0;   // index of the oldest item
     std::size_t count_ = 0;
     std::size_t highWater_ = 0;
+    std::uint64_t rejected_ = 0;
     bool closed_ = false;
 
     mutable pthread_mutex_t mutex_{};  // mutable: const queries also lock
@@ -158,6 +169,7 @@ template <typename T>
 bool BlockingQueue<T>::tryPush(const T& item) {
     Lock lock(mutex_);
     if (closed_ || count_ == buffer_.size()) {
+        ++rejected_;  // under the mutex already held: no extra cost, no I/O
         return false;
     }
     buffer_[(head_ + count_) % buffer_.size()] = item;
@@ -219,6 +231,12 @@ template <typename T>
 std::size_t BlockingQueue<T>::highWater() const {
     Lock lock(mutex_);
     return highWater_;
+}
+
+template <typename T>
+std::uint64_t BlockingQueue<T>::rejected() const {
+    Lock lock(mutex_);
+    return rejected_;
 }
 
 template <typename T>

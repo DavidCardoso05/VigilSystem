@@ -37,6 +37,7 @@ add_library(vigil_core STATIC
   src/logic/IntrusionFsm.cpp
   src/logic/OutputPolicy.cpp
   src/outputs/AlarmOutputs.cpp
+  src/threads/AlarmControllerThread.cpp
   src/threads/PeriodicThread.cpp
   src/threads/WorkerThread.cpp)
 target_include_directories(vigil_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)

@@ -14,6 +14,7 @@ endif()
 include(GoogleTest)
 
 add_executable(vigil_tests
+  test_alarm_controller_thread.cpp
   test_alarm_logic.cpp
   test_blocking_queue.cpp
   test_core_types.cpp
