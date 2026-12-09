@@ -11,7 +11,8 @@ EventLogDetail detailOf(EventSource src){
         case EventSource::IR2:    return EventLogDetail::IR2;
         case EventSource::LOCAL: return EventLogDetail::LOCAL;
         case EventSource::REMOTE: return EventLogDetail::REMOTE;
-        case EventSource::NONE: break;
+        case EventSource::NONE:
+        case EventSource::MQ2: break;
     }
     return EventLogDetail::NONE;
 }
@@ -94,15 +95,24 @@ void IntrusionFsm::handle(const Event& ev, FsmActions& out, Time now, bool fireA
             }
             return;
             
-        case EventType::EVT_PIN_CORRECT:
-            if(state_ != IntrusionState::DISARMED && 
-            (ev.source == EventSource::LOCAL || ev.source == EventSource::REMOTE)){
+        case EventType::EVT_PIN_CORRECT: {
+            // The keypad PIN has no fire guard: it is how a fire alarm is silenced, and
+            // the same event also reaches FireFsm. A remote disarm is refused during a fire
+            // alarm (§E.4): whoever is away cannot see the smoke.
+            const bool local = ev.source == EventSource::LOCAL;
+            const bool remote = ev.source == EventSource::REMOTE && !fireAlarmActive;
+            if (state_ != IntrusionState::DISARMED && (local || remote)) {
                 state_ = IntrusionState::DISARMED;
                 deadline_.reset();
                 motionSensor_ = EventLogDetail::NONE;
                 out.add(RecordEvent{EventLogType::DISARMED, detailOf(ev.source)});
             }
             return;
+        }
+
+        case EventType::EVT_SMOKE_DETECTED:
+        case EventType::EVT_SMOKE_CLEARED:
+            return;  // fire events: FireFsm's
     }
 }
 

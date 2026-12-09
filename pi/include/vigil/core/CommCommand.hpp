@@ -17,8 +17,12 @@ enum class EventLogType : std::uint8_t{
     SHUTDOWN, FAULT,
 };
 
+// One vocabulary for every log event; Protocol turns it into the `details` text (§I.4).
+// Which detail goes with which type is checked by the tests, not by the compiler.
 enum class EventLogDetail : std::uint8_t {
-    NONE, LOCAL, REMOTE, IR1, IR2
+    NONE, LOCAL, REMOTE, IR1, IR2,
+    DETECTED, REACTIVATED,   // FIRE_ALARM
+    FIRE                     // ALARM_SILENCED
 };
 
 // Insert one EVENT_LOG row as PENDING. 

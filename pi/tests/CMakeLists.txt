@@ -18,6 +18,7 @@ add_executable(vigil_tests
   test_alarm_logic.cpp
   test_blocking_queue.cpp
   test_core_types.cpp
+  test_fire_fsm.cpp
   test_intrusion_fsm.cpp
   test_periodic_thread.cpp
   test_queue_thread.cpp

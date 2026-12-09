@@ -20,18 +20,48 @@ ArmedStatus toArmedStatus(IntrusionState s) {
     }
     return ArmedStatus::DISARMED;  // unreachable; keeps -Wreturn-type quiet
 }
-}  // namespace
 
-AlarmLogic::AlarmLogic(IntrusionConfig cfg, IntrusionState initial)
-    : intrusion_(cfg, initial) {}
+// The rules' fire states and the app's fire status are kept apart (N-15): a new internal
+// state must not reach the app by accident. No default: -Wswitch flags a new value.
+FireStatus toFireStatus(FireState s) {
+    switch (s) {
+        case FireState::NORMAL:     return FireStatus::NORMAL;
+        case FireState::FIRE_ALARM: return FireStatus::FIRE_ALARM;
+        case FireState::SILENCED:   return FireStatus::SILENCED;
+    }
+    return FireStatus::NORMAL;  // unreachable
+}
 
-AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
-    const FsmActions fsm = intrusion_.onEvent(ev, now, /*fireAlarmActive=*/false);
+std::optional<Time> earliest(std::optional<Time> a, std::optional<Time> b) {
+    if (!a) {
+        return b;
+    }
+    if (!b) {
+        return a;
+    }
+    return *a < *b ? a : b;
+}
 
-    AlarmActions out;
+void append(AlarmActions& out, const FsmActions& fsm) {
     for (std::size_t i = 0; i < fsm.commCount; ++i) {
         out.add(fsm.comm[i]);
     }
+}
+}  // namespace
+
+AlarmLogic::AlarmLogic(IntrusionConfig cfg, IntrusionState initial, FireConfig fireCfg)
+    : fire_(fireCfg), intrusion_(cfg, initial) {}
+
+AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
+    // Fire first, and the intrusion side sees the fire state AFTER the fire step: if smoke
+    // is detected at the instant the exit delay ends, the house is not armed.
+    const FsmActions fire = fire_.onEvent(ev, now);
+    const bool fireAlarmActive = fire_.state() == FireState::FIRE_ALARM;
+    const FsmActions intrusion = intrusion_.onEvent(ev, now, fireAlarmActive);
+
+    AlarmActions out;
+    append(out, fire);       // causal order: fire records, then intrusion records
+    append(out, intrusion);
 
     // Compared with the last status sent, not derived from the transition: internal
     // changes the app cannot see (exit and entry delay) publish nothing, and new state
@@ -44,18 +74,22 @@ AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
 
     // Recomputed after every event, even when nothing changed: AlarmOutputs skips a
     // sequence that is already playing.
-    out.outputs = policy_.compute(outputInputs(fsm.feedback));
+    // One feedback slot: the first one asked for, in dispatch order (the fire side asks for
+    // none today, so this is the intrusion feedback).
+    const Feedback feedback = fire.feedback != Feedback::NONE ? fire.feedback : intrusion.feedback;
+    out.outputs = policy_.compute(outputInputs(feedback));
     return out;
 }
 
 std::optional<Time> AlarmLogic::nextDeadline() const {
-    return intrusion_.nextDeadline();
+    // Each deadline lives in the FSM that uses it; each FSM applies its own expired one.
+    return earliest(fire_.nextDeadline(), intrusion_.nextDeadline());
 }
 
 PublishStatus AlarmLogic::snapshot() const {
     PublishStatus s;
     s.armed = toArmedStatus(intrusion_.state());
-    s.fire = FireStatus::NORMAL;   // fixed until the fire rules exist
+    s.fire = toFireStatus(fire_.state());
     s.power = PowerStatus::GRID;   // fixed until the power rules exist
     return s;
 }
@@ -63,7 +97,7 @@ PublishStatus AlarmLogic::snapshot() const {
 OutputInputs AlarmLogic::outputInputs(Feedback fb) const {
     OutputInputs in;
     in.intrusion = intrusion_.state();
-    in.fire = FireState::NORMAL;
+    in.fire = fire_.state();
     in.power = PowerSource::GRID;
     in.network = network_;
 

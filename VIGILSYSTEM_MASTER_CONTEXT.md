@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Document | `VIGILSYSTEM_MASTER_CONTEXT.md` — single source of truth (SSOT) for VigilSystem |
-| Version | **1.9** — 2026-12-08. v1.0 approved by David and distributed to the repository and the Claude Project; v1.1 adds DEC-013 (Phase 4 presentation decisions); v1.2 adds DEC-014 (intrusion `ALARM_SILENCED` event removed); v1.3 adds DEC-015 (Pi and broker ready for several homes, app for one home); v1.4 adds DEC-016 (app MQTT session handling); v1.5 adds DEC-017 (`CLAUDE.md` local only) and the work split by slice (§M.4); v1.6 adds DEC-018 (`BlockingQueue` contract and implementation) and the implementation status of 28 Nov; v1.7 adds DEC-019 (`AlarmLogic` contract, slice 1) and the `OutputPolicy` fix; v1.8 adds DEC-020 (thread base classes `WorkerThread`, `PeriodicThread`, `QueueThread<T>`, slice 2) and the implementation status of 2 Dec; v1.9 adds DEC-021 (`AlarmControllerThread`, slice 2; amends DEC-018 (7)) and the implementation status of 8 Dec, approved by David |
+| Version | **1.10** — 2026-12-09. v1.0 approved by David and distributed to the repository and the Claude Project; v1.1 adds DEC-013 (Phase 4 presentation decisions); v1.2 adds DEC-014 (intrusion `ALARM_SILENCED` event removed); v1.3 adds DEC-015 (Pi and broker ready for several homes, app for one home); v1.4 adds DEC-016 (app MQTT session handling); v1.5 adds DEC-017 (`CLAUDE.md` local only) and the work split by slice (§M.4); v1.6 adds DEC-018 (`BlockingQueue` contract and implementation) and the implementation status of 28 Nov; v1.7 adds DEC-019 (`AlarmLogic` contract, slice 1) and the `OutputPolicy` fix; v1.8 adds DEC-020 (thread base classes `WorkerThread`, `PeriodicThread`, `QueueThread<T>`, slice 2) and the implementation status of 2 Dec; v1.9 adds DEC-021 (`AlarmControllerThread`, slice 2; amends DEC-018 (7)) and the implementation status of 8 Dec; v1.10 adds DEC-022 (`FireFsm`, slice 3; MQ-2 start-up baseline; N-15 closed), approved by David |
 | Last consolidation | 2026-11-09 |
 | Maintained by | Claude, only with explicit approval from David Cardoso (see §O and `VIGILSYSTEM_GUIDELINES.md`) |
 | Team | Group 8 — David Cardoso (PG63873), Ana Sofia Cunha (A107017) |
@@ -46,7 +46,7 @@ Mandatory course requirements (§B.1) rank above every design decision. A confli
 ### 0.3 Rules for future conversations
 
 - Before proposing any architectural change, read §C, §E, §G and §N. Settled decisions are reopened only for a **new** problem, and only with David's authorization.
-- Decision identifiers: `DEC-001…DEC-012` (simplification review and consolidation, 8–9 Nov 2026); `D-01…D-51` (earlier design decisions, status in §G.3). DEC-013 (presentation, 9 Nov), DEC-014, DEC-015 and DEC-016 (14 Nov), DEC-017 (18 Nov), DEC-018 and DEC-019 (28 Nov), DEC-020 (2 Dec) and DEC-021 (8 Dec) followed. New decisions continue at `DEC-022`.
+- Decision identifiers: `DEC-001…DEC-012` (simplification review and consolidation, 8–9 Nov 2026); `D-01…D-51` (earlier design decisions, status in §G.3). DEC-013 (presentation, 9 Nov), DEC-014, DEC-015 and DEC-016 (14 Nov), DEC-017 (18 Nov), DEC-018 and DEC-019 (28 Nov), DEC-020 (2 Dec), DEC-021 (8 Dec) and DEC-022 (9 Dec) followed. New decisions continue at `DEC-023`.
 - Slide numbers refer to the **88-slide Design deck of 8 Nov 2026** unless stated otherwise (see §L.4: the deck stored in the Claude Project is an older 61-slide version).
 
 ### 0.4 Sources reviewed for this consolidation
@@ -253,7 +253,7 @@ Five threads plus `main`: `LocalInputThread` (15 ms), `SafetySensorsThread` (100
 
 - All system state (intrusion, fire, power, network, lockout, deadlines) lives in **`AlarmLogic`**, owned by `AlarmControllerThread`. It is pure: no threads, no I/O, time injected. The only exception is the end of a beep played over the warning, which `AlarmOutputs` holds because it knows the tone durations (DEC-019).
 - Every domain object belongs to exactly one thread; only the two queues are shared.
-- Persistent state: `EVENT_LOG` (events + outbox state) and `PIN_CONFIG`. At boot, `main` reads the last `ARMED`/`DISARMED` event (by `id`) and injects the initial intrusion state (DEC-004, 4.1 b).
+- Persistent state: `EVENT_LOG` (events + outbox state) and `PIN_CONFIG`. At boot, `main` reads the last `ARMED`/`DISARMED` event (by `id`) and injects the initial intrusion state (DEC-004, 4.1 b). The fire side always starts NORMAL (not restored); smoke present when the MQ-2 warm-up ends raises the alarm (DEC-022).
 
 ### C.6 Error handling and recovery (DEC-004)
 
@@ -414,7 +414,7 @@ One C++17 process, `/usr/bin/vigil`, started by `/etc/init.d/S99vigil` as root (
 |---|---|---|
 | `threads` | `WorkerThread` (abstract); `PeriodicThread`, `QueueThread<T>` (abstract, DEC-020); `LocalInputThread`, `SafetySensorsThread`, `PowerMonitorThread`, `AlarmControllerThread`, `CommThread` | Scheduling only: wait, call components, heartbeat; one error policy (in `WorkerThread`) |
 | `logic` (no I/O, time injected) | `AlarmLogic` (coordinates, dispatches Fire first, holds deadlines and the network state field); `IntrusionFsm`; `FireFsm`; `PowerFsm`; `PinGuard` (lockout); `PinHasher`; `OutputPolicy` (state → desired outputs) | Rules |
-| `devices` | `DebouncedInput` (4 instances: IR1, IR2, MQ-2, button; parameters: confirmation samples, active level, warm-up); `KeypadScanner`; `PinEntry` (`#`, `*`, timeout, at most 8 digits); `PowerSupplyMonitor` (3-sample hysteresis, 6.7 V / 6.4 V) | Turn signals into facts |
+| `devices` | `DebouncedInput` (4 instances: IR1, IR2, MQ-2, button; parameters: confirmation samples, active level, warm-up, baseline inactive (MQ-2, DEC-022)); `KeypadScanner`; `PinEntry` (`#`, `*`, timeout, at most 8 digits); `PowerSupplyMonitor` (3-sample hysteresis, 6.7 V / 6.4 V) | Turn signals into facts |
 | `hw` | `IGpioInput`, `IGpioOutput`, `IPwm`, `IPowerSensor`; `GpioLines` (libgpiod v1), `PwmDevice` (`/dev/vigil_pwm`), `Ina219` (i2c-dev); simulated implementations | Hardware access |
 | `outputs` | `AlarmOutputs` | Convert desired outputs into driver sequences and RGB line levels |
 | `storage` | `Database` (RAII connection); `EventStore` (events + outbox); `PinStore` | SQLite |
@@ -447,7 +447,7 @@ About 37 types in total (35 before the two thread bases of DEC-020). Fallback **
 | DISARMED, EXIT_DELAY, ENTRY_DELAY, INTRUSION_ALARM | motion | ignored | — |
 | any state other than DISARMED, or during a fire alarm | button | ignored, error beep (dropped while an alarm sounds) — default G12 | — |
 
-**Fire FSM** — `NORMAL`, `FIRE_ALARM`, `SILENCED`: smoke detected in NORMAL → FIRE_ALARM (fire tone has priority, LED flashing, `FIRE_ALARM` alert `DETECTED`); further smoke ignored; remote disarm → `REJECTED_FIRE_ACTIVE` without testing the PIN; valid **keypad** PIN → SILENCED (tone off, 10 min silence deadline, `ALARM_SILENCED` (FIRE) alert, intrusion FSM → DISARMED); smoke ignored while SILENCED; silence deadline with smoke present → FIRE_ALARM (`REACTIVATED`), without smoke → NORMAL + `HAZARD_CLEARED` alert. There is no FIRE_ALARM → NORMAL transition (fail-loud). The "smoke present" guard uses the state kept from the `SMOKE_DETECTED`/`SMOKE_CLEARED` events (no read from another thread, DEC-003a).
+**Fire FSM** — `NORMAL`, `FIRE_ALARM`, `SILENCED`: smoke detected in NORMAL → FIRE_ALARM (fire tone has priority, LED flashing, `FIRE_ALARM` alert `DETECTED`); further smoke ignored; remote disarm → `REJECTED_FIRE_ACTIVE` without testing the PIN; valid **keypad** PIN → SILENCED (tone off, 10 min silence deadline, `ALARM_SILENCED` (FIRE) alert, intrusion FSM → DISARMED); smoke ignored while SILENCED; silence deadline with smoke present → FIRE_ALARM (`REACTIVATED`), without smoke → NORMAL + `HAZARD_CLEARED` alert. There is no FIRE_ALARM → NORMAL transition (fail-loud). The "smoke present" guard uses the state kept from the `SMOKE_DETECTED`/`SMOKE_CLEARED` events (no read from another thread, DEC-003a). Smoke changes are tracked in every state, also in FIRE_ALARM and SILENCED, where they cause no transition. Only the keypad PIN silences a fire. `AlarmLogic` gives every event to `FireFsm` first; `IntrusionFsm` receives `[fire alarm]` as the fire state after that step, and the records come out fire → intrusion → status (DEC-022).
 
 **Power FSM** — `AC_POWERED`, `BATTERY_MODE`, `LOW_BATTERY`, `SAFE_STATE` (DEC-005a/b):
 
@@ -522,7 +522,7 @@ The column set is approved (DEC-006); the exact DDL is the expected form and wil
 3. Open `/dev/watchdog` early (15 s timeout).
 4. Open `/dev/vigil_pwm` (failure → FAULT(SPEAKER)); request each GPIO line separately (failure → FAULT for that component); open the INA219 (failure → FAULT(POWER_MONITOR)). Never refuse to start.
 5. Database: open + `PRAGMA quick_check` → OK: load the PIN hash. Failure: rename the file to `vigil.db.corrupt-<time>`, create a new database, store the default PIN hash, FAULT(DATABASE), syslog "PIN change required". First boot (no file): create it with the default hash, no FAULT.
-6. Read the last `ARMED`/`DISARMED` event (by `id`) → initial intrusion state (DISARMED if the database was recreated). The restore logs no event. The first reading of every `DebouncedInput` is its baseline, so a door already open at boot does not trigger.
+6. Read the last `ARMED`/`DISARMED` event (by `id`) → initial intrusion state (DISARMED if the database was recreated). The restore logs no event. The first reading of every `DebouncedInput` is its baseline, so a door already open at boot does not trigger, except the MQ-2: its baseline is "no smoke", so smoke present when the warm-up ends is reported after the normal 5-read confirmation (DEC-022).
 7. Start the five threads, consumers first: `CommThread`, `AlarmControllerThread`, then `PowerMonitorThread`, `SafetySensorsThread`, `LocalInputThread` (DEC-012, 12.5).
 8. Power state decided silently by the first 3 samples; MQ-2 warm-up (60 s default) runs in parallel, without smoke events.
 9. `main` enters its 1 s supervision loop.
@@ -637,6 +637,7 @@ All decisions below were approved by David Cardoso in the conversation of 8–9 
 | DEC-019 | `AlarmLogic` contract (slice 1) | One `handle(event, now)`; returns outputs + commands; status published when the snapshot changes and once after boot; beep-restore deadline held by `AlarmOutputs`; replies postponed to slice 6 | Approved (28 Nov) |
 | DEC-020 | Thread base classes (slice 2) | `WorkerThread` + `PeriodicThread` + `QueueThread<T>`; phase kept, overruns counted; SCHED_OTHER fallback on `EPERM`; `noexcept` run with one error policy; lock-free heartbeat; `final` threads stop in their destructor; values in each thread; `wakeAt` + `onWake`; one item per step; `onStop()` at David's own request | Approved (2 Dec) |
 | DEC-021 | `AlarmControllerThread` (slice 2) | References to the concrete logic and outputs; tick in `onStart()`; outputs before commands; refused status retried; the queue counts refusals and `main` logs them (amends DEC-018 (7)); outputs turned off by `main`; FAULT(SPEAKER) in slice 7 | Approved (8 Dec) |
+| DEC-022 | `FireFsm` and the fire side of `AlarmLogic` (slice 3) | `IntrusionFsm`-shaped `FireFsm`; smoke tracked in every state; MQ-2 baseline inactive; fire first; remote-disarm guard; one `EventLogDetail`; N-15 closed (translate); earliest deadline | Approved (9 Dec); 2b needs Ana's agreement |
 
 ### G.2 Decision records
 
@@ -696,7 +697,7 @@ All decisions below were approved by David Cardoso in the conversation of 8–9 
 - **Problem.** State after a reboot, handling of unexpected errors and degraded behaviour per component were undefined; the error-handling slide had inconsistencies (CON-06: "database rebuilt", "IR or MQ-2 stuck" without any stuck-sensor detection, supervisor restarts).
 - **Original design.** Always start DISARMED (Analysis slide 15, Guide G10); supervisor restarting threads; FAULT for 6 components with retries; database backup, restore and RAM outbox.
 - **Choices.**
-  - **4.1 b — restore the last ARMED/DISARMED state** at boot (ARMED, ENTRY_DELAY and INTRUSION_ALARM return as ARMED; others as DISARMED; DISARMED if the database was recreated; no event logged; first sensor reading is the baseline). ≈ 30–40 lines, 3–4 tests. **Diverges from the Analysis** (reason prepared for oral questions, not shown; DEC-013, P4-6).
+  - **4.1 b — restore the last ARMED/DISARMED state** at boot (ARMED, ENTRY_DELAY and INTRUSION_ALARM return as ARMED; others as DISARMED; DISARMED if the database was recreated; no event logged; first sensor reading is the baseline, **except the MQ-2: amended by DEC-022 (2b)**). ≈ 30–40 lines, 3–4 tests. **Diverges from the Analysis** (reason prepared for oral questions, not shown; DEC-013, P4-6).
   - **4.2 b — unexpected errors:** log, stop heartbeats, watchdog reset; policy only in `WorkerThread`. Expected device errors follow 4.3.
   - **4.3 — FAULT only for hardware components (IR1, IR2, MQ2, KEYPAD, SPEAKER, POWER_MONITOR) + DATABASE at boot; runtime database failure → syslog only; broker loss is not a fault.** Once per component per boot, no retries; each GPIO line requested separately. ≈ 95–110 lines, 8–10 tests. (David first asked about removing FAULT completely, then proposed FAULT only for components; this was adopted.)
   - **4.4 a — MQ-2 failure is signalled only by the FAULT alert** (no local chirp).
@@ -955,6 +956,29 @@ All decisions below were approved by David Cardoso in the conversation of 8–9 
 - **Affected.** §0.3, §E.1, §E.2, §E.7, §G.1, §G.2 (DEC-018 (7) and consequences marked), §J, §J.1 (DR-11), §K.4, §M.1, §M.2, Appendix B, Appendix C; `pi/include/vigil/threads/AlarmControllerThread.hpp`, `pi/src/threads/AlarmControllerThread.cpp`, `pi/include/vigil/core/BlockingQueue.hpp`, `pi/tests/test_alarm_controller_thread.cpp`, `pi/tests/test_blocking_queue.cpp`, `pi/CMakeLists.txt`, `pi/tests/CMakeLists.txt`. No slide changes (the slide 47 text already shows `apply()` before the `CommCommand`s). Implementation Guide: no change now.
 - **Sources.** Conversation of 8 Dec 2026 (decision-by-decision review; study notes in `~/Embedded/AlarmControllerThread_NOTES.md`, outside the repository); glibc 2.41 `misc/syslog.c`; BusyBox 1.38 `sysklogd/syslogd.c` and the Buildroot image (`/var/log` → `/tmp`, tmpfs); R. Bencina, "Real-time audio programming 101".
 
+#### DEC-022 — `FireFsm` and the fire side of `AlarmLogic` (slice 3)
+
+- **Problem.** §E.4 fixes the fire rules (NORMAL, FIRE_ALARM, SILENCED; 10 min silence; REACTIVATED / HAZARD_CLEARED; no FIRE_ALARM → NORMAL) and §E.3 lists `FireFsm`. They do not fix its contract, the smoke events, where "smoke present" is kept, how `AlarmLogic` gives fire priority, how the log details are represented, or what happens to the duplicate enums (N-15). Two defects were found while reviewing the code: `IntrusionFsm` accepted a remote disarm during a fire alarm, and smoke already present when the MQ-2 warm-up ends was taken as the baseline and never reported (a reboot during a fire would leave the house silent).
+- **Current solution.** No `FireStatus` other than NORMAL; `AlarmLogic` passed `fireAlarmActive = false`; `DebouncedInput` took the first reading as the baseline for all four inputs (§E.7 step 6, DEC-004 4.1 b).
+- **Decision (David, 9 Dec 2026, choice by choice)** — Status: approved; choice 2b also needs Ana's agreement **[OPEN]** (her class).
+
+  | # | Topic | Choice | Main reason / rejected alternatives |
+  |---|---|---|---|
+  | 1 | Shape | Same contract as `IntrusionFsm`: `FireFsm(FireConfig)`, `onEvent(ev, now)` → `FsmActions` (expired deadline first, then the event), `state()`, `nextDeadline()`; always starts NORMAL | `AlarmLogic` treats both FSMs alike; the deadline rule stays inside the FSM. Rejected: one method per input (two styles; `AlarmLogic` would have to apply the deadline before each call); rules inside `AlarmLogic` (fallback B−, needs a new decision) |
+  | 2a | Smoke events and state | `EVT_SMOKE_DETECTED` / `EVT_SMOKE_CLEARED` with `EventSource::MQ2`; `FireFsm` keeps `smokePresent_`, updated in **every** state, also where the change causes no transition | The guard belongs to the fire rules; without tracking in SILENCED a clear during the silence would be lost and the alarm would return without smoke. Rejected: one event with a new `Event` field; state in `AlarmLogic` passed as a guard (a rule in the coordinator); `FireFsm` reads `DebouncedInput` (forbidden, DEC-003a) |
+  | 2b | Smoke at start-up | `DebouncedInputConfig::baselineInactive` (MQ-2 only): the baseline is "no smoke", so smoke present when the warm-up ends is reported after the normal 5-read confirmation. **Amends §E.7 step 6 and DEC-004 4.1 b for the MQ-2** | A reboot during a fire (watchdog, restart, HAT power cycle) must not leave the alarm silent; the 5-read confirmation still filters a noisy first reading; IR and button unchanged. Rejected: keep (fail-silent, contradicts §C.7); a one-shot check in `SafetySensorsThread` (rule in a thread, single-read baseline); restore the fire state from the database (contradicts DEC-004 4.1 b, does not cover a first boot with smoke) |
+  | 3 | Fire first | `AlarmLogic::handle()` calls `FireFsm` first, then `IntrusionFsm` with `fireAlarmActive` read **after** the fire step; records fire → intrusion → status; feedback = first non-NONE | A fire that starts at the instant the exit delay ends blocks the arming. The keypad PIN silences the fire and disarms the intrusion side with no coordination code, because both FSMs receive the same event. Rejected: fire state from before the event (arms during a fire in that case); cross-FSM rules in `AlarmLogic` |
+  | 4 | Remote disarm guard | `IntrusionFsm` refuses `EVT_PIN_CORRECT` from `REMOTE` while `fireAlarmActive`, like the other three fire guards; the keypad PIN keeps no fire guard on purpose | All fire guards in one place with one parameter. Rejected: a filter in `AlarmLogic`; postpone to slice 4 (a known defect from slice 3 on). Slice 4 must check the fire **before** the PIN, so no attempt is counted and no hash is computed during a fire (§E.4) |
+  | 5 | Log details | `EventLogDetail` gains `DETECTED`, `REACTIVATED`, `FIRE`; `HAZARD_CLEARED` uses `NONE` | Smallest change; `Protocol` maps one enum to the §I.4 text. Mismatched pairs are caught by tests. Rejected: a variant per category, one struct per record type, text. The `LOW_BATTERY` voltage is decided in slice 5 |
+  | 6 | N-15 duplicate enums | Keep both pairs; `AlarmLogic` translates with `toFireStatus()` (and `toPowerStatus()` in slice 5), as `toArmedStatus()` already does | Rule states and the app contract stay apart: a new internal state cannot reach the app by accident; no change to Ana's `OutputPolicy`. Rejected: merge both pairs; merge only the power pair |
+  | 7 | Deadlines | `AlarmLogic::nextDeadline()` = earliest of the FSMs' own deadlines (`earliest()`, reused by slices 4–5) | Each deadline lives in one place. Rejected: a central list in `AlarmLogic` (the same time stored twice) |
+  | 8 | Tests | 12 `FireFsm` tests (transitions), +2 `IntrusionFsm` (guard; keypad without guard), +8 `AlarmLogic` (combination only); 2 `DebouncedInput` tests with choice 2b | DEC-019 (6) criterion: each test proves what only that class does. Rejected: everything through `AlarmLogic`; `FireFsm` only |
+
+- **SOLID.** S: fire rules in `FireFsm`; `AlarmLogic` only orders the calls and merges the results; turning signals into facts stays in `devices` (2b). O: `PowerFsm` joins the same sequence and `earliest()`; a new log detail is one enum value. D: `IntrusionFsm` receives a `bool`, never a `FireFsm`; `logic` still depends on nothing outside `core`. Cost: one new class (`FireFsm`, already in §E.3), one config field in `DebouncedInput`.
+- **Consequences.** `AlarmLogic(IntrusionConfig, IntrusionState, FireConfig = {})` and a `fireState()` query. Until Ana adds `baselineInactive` and configures the MQ-2 in `SafetySensorsThread`, smoke present at start-up is still not reported. N-15 is closed. AT-10 also covers a boot with smoke present.
+- **Affected.** §0.3, §C.5, §E.3, §E.4, §E.7, §G.1, §G.2 (DEC-004 4.1 b marked), §J, §K.2 (AT-10), §K.4, §M.1, §M.2, §N.1 (N-15), Appendix B, Appendix C; `pi/include/vigil/logic/FireFsm.hpp`, `pi/src/logic/FireFsm.cpp`, `pi/include/vigil/core/Event.hpp`, `pi/include/vigil/core/CommCommand.hpp`, `pi/include/vigil/logic/States.hpp`, `pi/src/logic/IntrusionFsm.cpp`, `pi/include/vigil/logic/AlarmLogic.hpp`, `pi/src/logic/AlarmLogic.cpp`, three test files, both `CMakeLists.txt`; `DebouncedInput` (Ana, pending). `DESIGN_DECK_CHANGES.md` v1.5 (slide 13, AT-10). Implementation Guide: no change now.
+- **Sources.** Conversation of 9 Dec 2026 (decision-by-decision review, including an explanation of guards; study notes in `~/Embedded/FireFsm_NOTES.md`, outside the repository).
+
 ### G.3 Earlier decisions D-01…D-51 (Implementation Guide §17, 4 Nov 2026)
 
 | ID | Topic | Status now |
@@ -1146,7 +1170,7 @@ TLS protects each hop separately; the broker can read `cmd` payloads, including 
 
 ---
 
-## J. Implementation status (evidence as of 8 Dec 2026)
+## J. Implementation status (evidence as of 9 Dec 2026)
 
 | Subsystem | Status | Evidence |
 |---|---|---|
@@ -1158,15 +1182,16 @@ TLS protects each hop separately; the broker can read `cmd` payloads, including 
 | Pi application — `OutputPolicy`, `AlarmOutputs`, `Tones`, `DebouncedInput` | **Implemented (Ana), compiles; no own tests yet** | Added to `vigil_core` in `pi/CMakeLists.txt` on 28 Nov; the duplicate `OutputInputs` struct was removed from `States.hpp` (the one in `OutputPolicy.hpp` is used). `OutputPolicy` bug fixed on 28 Nov by David (the entry warning played in EXIT_DELAY instead of ENTRY_DELAY); `OutputPolicy` is now covered indirectly by the `AlarmLogic` tests. Ana to be informed. `AlarmOutputs::nextRestore()` implemented by Ana (`c8b615f`, 5 Dec); covered indirectly by the controller test `WakesAtOutputRestore` |
 | Pi application — `KeypadScanner`, `PinEntry` (slice 4), `IPowerSensor`, `PowerSupplyMonitor` (slice 5) | **Implemented (Ana), compiles; no own tests yet** | Commits `c8b615f`, `998582f`, `fd21194`, `aeb0768` (5–6 Dec); in `vigil_core` **[VERIFIED: builds on 8 Dec]** |
 | Pi application — thread base classes `WorkerThread`, `PeriodicThread`, `QueueThread<T>` (slice 2, DEC-020) | **Implemented, tested (L1, laptop)** | 30 GoogleTest cases (2 Dec): 15 `WorkerThread` (one death test), 5 `PeriodicThread`, 10 `QueueThread<T>`; clean under ThreadSanitizer and with 20× repetition; cross-compiles for aarch64. Real SCHED_FIFO not tested (laptop, no root). Committed in `34de6a6` (6 Dec) |
-| Pi application — `AlarmControllerThread` and `BlockingQueue::rejected()` (slice 2, DEC-021) | **Implemented, tested (L1, laptop)** | 10 controller + 2 queue GoogleTest cases (8 Dec); 102/102 pass; clean under ThreadSanitizer; the 12 new tests passed 20× in a row; cross-compiles for aarch64. **Working tree, not yet committed** on 8 Dec |
+| Pi application — `AlarmControllerThread` and `BlockingQueue::rejected()` (slice 2, DEC-021) | **Implemented, tested (L1, laptop)** | 10 controller + 2 queue GoogleTest cases (8 Dec); 102/102 pass; clean under ThreadSanitizer; the 12 new tests passed 20× in a row; cross-compiles for aarch64. Committed in `0e2d50e` (8 Dec) |
+| Pi application — `FireFsm`, fire side of `AlarmLogic`, remote-disarm guard in `IntrusionFsm` (slice 3, DEC-022) | **Implemented, tested (L1, laptop)** | +22 GoogleTest cases (9 Dec): 12 `FireFsm`, 2 `IntrusionFsm`, 8 `AlarmLogic`; 124/124 pass; clean under ThreadSanitizer; `FireFsm`/`AlarmLogic`/`IntrusionFsm` 20× in a row; cross-compiles for aarch64. **Working tree, not yet committed** on 9 Dec. The MQ-2 part of DEC-022 (2b), `baselineInactive` in `DebouncedInput` (Ana): **not started** |
 | Pi application — the four other concrete threads, `main` | **Not started in the repository** (`main` is a placeholder) | A slice-2 draft of `SafetySensorsThread` exists outside the repository (DR-11) |
 | Laptop prototype `staging/threads-class/` (5 Nov) | **Prototype of the superseded architecture; not committed; not integrated** | 69 unit tests passed and 8 demo checks on the laptop with simulated hardware and Mosquitto (5 Nov). Contains core queues, `WorkerThread`, `NetworkMQTTThread` + `MqttClient` (TLS, Last Will, backoff), `Protocol`, stub controller, `LocalInputThread`, `MQ2SensorThread`, `IRSensorsThread`, `PowerMonitorThread` with a fake INA219, simulated board. `GpioLines` (libgpiod v1) and `Ina219` written but **never compiled** |
 | `AlarmLogic` fire, power and PIN parts (slices 3–5), storage + outbox, `OutboxPublisher`, `HealthMonitor`/watchdog | **Not started** | — |
 | `vigil_pwm` driver + overlay | **In progress (Ana)** | Phase 2: overlay + `probe()` playing one constant tone on PWM0, Makefile against the Buildroot kernel (`a112444`, `26f01b7`, 6 Dec). No character device or sequence player yet. **[UNVERIFIED: not built or loaded on the Pi]** |
 | Android app | **Not started** (`app/` empty) | A Figma Make prototype exists according to the GUI document **[UNVERIFIED: not in the repository]** |
 | Hardware | **Not assembled, not validated** | Owned: Pi, red LED, RGB LED, speaker, 2 IR, breadboard, microSD. Rest ordered the week of 9 Nov |
-| Design presentation | **88-slide deck (8 Nov) not yet updated** | Phase 4 decided (DEC-013); change plan v1.4 ready (`docs/presentation/DESIGN_DECK_CHANGES.md`, 71 slides); no slide edited yet |
-| Documentation | **Consolidated** (9 Nov; updated 14, 18 and 28 Nov and 2 and 8 Dec) | Master Context v1.9, Guidelines v1.3, `CLAUDE.md` (local only since 18 Nov, DEC-017), `README.md`, hardware specification v2, Guide validity box and `docs/archive/` in the repository; mirror under `VigilSystem/` in the Claude Project; old Project documents removed. The Project instructions and the global working rules (`PASTE_IN_TEXTS.md`) were pasted by David (confirmed 14 Nov) |
+| Design presentation | **88-slide deck (8 Nov) not yet updated** | Phase 4 decided (DEC-013); change plan v1.5 ready (`docs/presentation/DESIGN_DECK_CHANGES.md`, 71 slides); no slide edited yet |
+| Documentation | **Consolidated** (9 Nov; updated 14, 18 and 28 Nov and 2, 8 and 9 Dec) | Master Context v1.10, Guidelines v1.3, `CLAUDE.md` (local only since 18 Nov, DEC-017), `README.md`, hardware specification v2, Guide validity box and `docs/archive/` in the repository; mirror under `VigilSystem/` in the Claude Project; old Project documents removed. The Project instructions and the global working rules (`PASTE_IN_TEXTS.md`) were pasted by David (confirmed 14 Nov) |
 
 ### J.1 Discrepancies between code/documents and the approved design
 
@@ -1211,7 +1236,7 @@ The same contract tests run on simulated (L1/L2) and real (L3) implementations o
 | AT-07 | Remote arm/disarm; disarm rejected during fire | L2 + L3 | Flexible Control |
 | AT-08 | PIN change from the app | L2 | PIN Management; Security |
 | AT-09 | IR glitch rejected | L1 | Dual Detection |
-| AT-10 | MQ-2 warm-up without false alarm | L3 | Dual Detection |
+| AT-10 | MQ-2 warm-up: no false alarm; smoke at boot is reported | L3 | Dual Detection |
 | AT-11 | Mains failure and return | L3 | Power Resilience; Instant Alerts; Visual Status; Availability |
 | AT-12 | Low battery, safe state and reboot | L3 | Power Resilience |
 | AT-13 | Autonomy ≥ 3 h | L3 | Power Resilience |
@@ -1238,7 +1263,7 @@ Every Analysis requirement is covered by at least one acceptance test. The full 
 ### K.4 Results so far and limitations
 
 - **No acceptance test has been run.** The only results are the 69 laptop unit tests and 8 demo checks of the superseded-architecture prototype (5 Nov); they are not acceptance evidence.
-- **L1 in the repository (8 Dec):** 102/102 GoogleTest cases pass on the laptop (`BlockingQueue`/`PosixTime` 22, `IntrusionFsm` 20, `AlarmLogic` 15, core types 5, `WorkerThread` 15, `PeriodicThread` 5, `QueueThread<T>` 10, `AlarmControllerThread` 10). The 90 earlier tests were run under ThreadSanitizer 5 times and 20× in a row (4 in parallel) on 2 Dec; on 8 Dec the full suite was clean under ThreadSanitizer (1 run; on kernel 6.x the test binary must run under `setarch -R`) and the 12 new tests passed 20× in a row; the library cross-compiles for aarch64. The controller tests take 1–2 s each (1 s `maxWait` and the stop latency). The thread tests use wide timing tolerances; real SCHED_FIFO and the timing figures are L3. Nothing has run on the Pi yet. Not unit-testable by design (DEC-018): that the mutex really has priority inheritance and the condition variable really uses `CLOCK_MONOTONIC`.
+- **L1 in the repository (9 Dec):** 124/124 GoogleTest cases pass on the laptop (`BlockingQueue`/`PosixTime` 22, `IntrusionFsm` 22, `AlarmLogic` 23, core types 5, `WorkerThread` 15, `PeriodicThread` 5, `QueueThread<T>` 10, `AlarmControllerThread` 10, `FireFsm` 12). The 90 earlier tests were run under ThreadSanitizer 5 times and 20× in a row (4 in parallel) on 2 Dec; on 8 and 9 Dec the full suite was clean under ThreadSanitizer (1 run each; on kernel 6.x the test binary must run under `setarch -R`), the 12 controller and queue tests passed 20× in a row on 8 Dec and the `FireFsm`/`AlarmLogic`/`IntrusionFsm` tests 20× on 9 Dec; the library cross-compiles for aarch64. The controller tests take 1–2 s each (1 s `maxWait` and the stop latency). The thread tests use wide timing tolerances; real SCHED_FIFO and the timing figures are L3. Nothing has run on the Pi yet. Not unit-testable by design (DEC-018): that the mutex really has priority inheritance and the condition variable really uses `CLOCK_MONOTONIC`.
 - AT-19 is feasible only at L2 (a libgpiod read failure cannot easily be caused on the Pi).
 - AT-18 needs a way to block one thread in a test build (for example a signal enabled only in that build).
 - AT-12 doubles as the verification of the safe-state condition (HAT cuts and restores power).
@@ -1280,7 +1305,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 | 88 slides, 8 Nov 2026 | Team's working copy; uploaded to the conversation of 8 Nov | **Current baseline** for every slide number in this document |
 | 61 slides, 2 Nov | Claude Project (`G8_VigilSystem_D_Presentation.pptx`) | Outdated — to be replaced by David |
 | 61 slides, 3 Nov | Repo `docs/design/G8_VigilSystem_D_Presentation.pdf` | Outdated |
-| 71 slides (target) | `docs/presentation/DESIGN_DECK_CHANGES.md` v1.4 | Result of DEC-013; not yet produced |
+| 71 slides (target) | `docs/presentation/DESIGN_DECK_CHANGES.md` v1.5 | Result of DEC-013; not yet produced |
 
 ### L.5 What goes where (DEC-013)
 
@@ -1288,7 +1313,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 - **Report, not the deck:** the full test catalogue (DEC-013, P4-2). The interface and message tables stay in the deck (condensed per P4-3; all 17 data and communication slides kept, P4-4).
 - **Never presented:** battery %, `battery_pct`; power alerts at boot; database backup/restore; `get_events`/history sync; reconnection summary ("N alerts received"); Wi-Fi loss ≤ 2 s; thread restarts by a supervisor; RGB fault blink; power-off on critical battery; measurement equipment or "tests in the laboratory" (DEC-008, 8.3); where SOLID is not applied and the claim "new event = EventType value" (DEC-009); summaries or justification lines about differences from the Analysis (DEC-013, P4-6).
 - **Readiness for several homes (DEC-015, 15.6):** not changed in the slides — topics and examples keep `home1`, and the AT-16 row keeps its current text. New documents, diagrams and code use `<home_id>`.
-- **Change list:** `docs/presentation/DESIGN_DECK_CHANGES.md` v1.4 (English): new order (71 slides), the action for each of the 88 old slides, ready-to-paste text for new and merged slides, diagram list D1–D30 and the final checklist. It replaces the earlier Portuguese change list (archived).
+- **Change list:** `docs/presentation/DESIGN_DECK_CHANGES.md` v1.5 (English): new order (71 slides), the action for each of the 88 old slides, ready-to-paste text for new and merged slides, diagram list D1–D30 and the final checklist. It replaces the earlier Portuguese change list (archived).
 - **How the deck is edited (DEC-013, P4-8/P4-9):** Claude edits text and tables only in batches David authorizes, and only on the slides named in each batch; Claude drafts the diagrams in draw.io and the team reviews them; the team does layout and images. The Gantt slide is not updated.
 
 ---
@@ -1304,7 +1329,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 | Presentation | Execute `DESIGN_DECK_CHANGES.md` (71 slides) in batches; Claude drafts diagrams D1–D30 in draw.io | David's authorization of each batch (DEC-013, P4-9) |
 | Presentation | Upload the 88-slide deck to the Project; export a new PDF to `docs/design/` | David |
 | Hardware | Order the parts (week of 9 Nov); measure the IR output now; on arrival test the HAT first (`0x42`, current sign, cut/restore at discharge); breadboard bring-up; protoboard; enclosure | Purchases |
-| Software | Paho callbacks catch exceptions from the queues (DEC-018); `HealthMonitor` also checks `WorkerThread::failed()`, and `CommThread` may batch SQLite writes in one transaction if needed (both DEC-020); `main` logs `rejected()` of both queues once per episode; `main` calls `AlarmOutputs::allOff()` after joining the controller (Ana adds `allOff()`); FAULT(SPEAKER) from `AlarmOutputs::pwmFailures()` in `AlarmControllerThread::process()` after `apply()`, designed with the other FAULTs (`EventLogDetail` lacks the FAULT values) (all DEC-021) | Slice 5 (Comm); slice 6 (MQTT); slice 7 (`HealthMonitor`, `main`, FAULTs) |
+| Software | Paho callbacks catch exceptions from the queues (DEC-018); `HealthMonitor` also checks `WorkerThread::failed()`, and `CommThread` may batch SQLite writes in one transaction if needed (both DEC-020); `main` logs `rejected()` of both queues once per episode; `main` calls `AlarmOutputs::allOff()` after joining the controller (Ana adds `allOff()`); FAULT(SPEAKER) from `AlarmOutputs::pwmFailures()` in `AlarmControllerThread::process()` after `apply()`, designed with the other FAULTs (`EventLogDetail` lacks the FAULT values) (all DEC-021); slice 3 (Ana): `baselineInactive` in `DebouncedInput` + 2 tests, MQ-2 configured in `SafetySensorsThread` (5 reads, warm-up, `baselineInactive`); slice 4: the remote disarm checks the fire **before** the PIN (§E.4; today `EVT_PIN_CORRECT REMOTE` carries an already-checked PIN) (both DEC-022) | Slice 3 (MQ-2); slice 4 (PIN); slice 5 (Comm); slice 6 (MQTT); slice 7 (`HealthMonitor`, `main`, FAULTs) |
 | Software | Refactor the prototype into the approved structure (DR-1, DR-2, DR-11); `AlarmLogic` fire, PIN and power parts with L1 tests (slices 3–5); `Reply` (slice 6, DEC-019); `EventStore`/`PinStore`/outbox; `MqttLink`/`OutboxPublisher`/`Protocol`; `OutputPolicy`/`AlarmOutputs`; `HealthMonitor`/`Watchdog`/`main` | Guide v2 sections |
 | Driver | Overlay + `probe()` + constant tone first (in progress, Ana, §J); then the sequence player and its tests. The character device's `release()` should stop both channels — **[OPEN]** question to Ana (DEC-021) | Pi + speaker (owned) |
 | Platform | BR2_EXTERNAL packages, `config.txt`, `rt-tests`/`stress-ng`, one SSH server, root password | — |
@@ -1319,6 +1344,7 @@ Reported by David: SOLID is mandatory; no particular kind of driver is valued mo
 3. Ana's agreement on the `OutputPolicy` fix from DEC-019 (entry warning in ENTRY_DELAY, already applied) is still not recorded. The other change, the `AlarmOutputs::nextRestore()` query, was implemented by Ana herself (`c8b615f`, 5 Dec).
 4. Inform Ana of DEC-020: her `SafetySensorsThread` (and later `LocalInputThread` and `PowerMonitorThread`) derives from `PeriodicThread` and writes only `tick(now)`; the `WorkerThread` of the 23 Nov draft is superseded.
 5. Inform Ana of DEC-021: her producer threads do not count or log refused pushes (the queue counts them, `main` logs them); `AlarmOutputs::allOff()` is requested for slice 7; question on the driver's `release()` stopping both channels.
+6. Ana's agreement on DEC-022 (2b), `baselineInactive` in her `DebouncedInput`; inform her that N-15 is closed with no change to `OutputPolicy`.
 
 ### M.3 Suggestions (not approved)
 
@@ -1364,7 +1390,7 @@ The implementation is built in vertical slices. Each slice ends at an integratio
 | N-12 | EMQX deployment state; does the Buildroot image boot? | Not checked | Check |
 | N-13 | EMQX Serverless limits on the number of users and authorization rules (how many homes one deployment holds) | Not verified (DEC-015); free-tier share per home ≈ 13 % is an estimate | Check in the EMQX console when finishing the deployment |
 | N-14 | Maximum session expiry EMQX Serverless grants to MQTT 5 clients; does `mqtt5_client` expose the granted value from CONNACK? | Not verified (DEC-016) | Check in the first app connection test against EMQX |
-| N-15 | Duplicate enums with the same values: `FireStatus` / `PowerStatus` (`core/CommCommand.hpp`, status snapshot) and `FireState` / `PowerSource` (`logic/States.hpp`, logic and `OutputPolicy`) | Found on 28 Nov; both compile side by side | Decide with Ana whether to keep one pair |
+| N-15 | Duplicate enums with the same values: `FireStatus` / `PowerStatus` (`core/CommCommand.hpp`, status snapshot) and `FireState` / `PowerSource` (`logic/States.hpp`, logic and `OutputPolicy`) | Found on 28 Nov; both compile side by side | ~~Decide with Ana whether to keep one pair~~ **Decided by DEC-022 (6):** both pairs kept, translated by `toFireStatus()` (`toPowerStatus()` in slice 5) |
 
 ### N.2 Unverified assumptions
 
@@ -1455,6 +1481,7 @@ VigilSystem/                                  (repository = canonical copy; Clau
 | Heartbeat | Monotonic time of a thread's last loop iteration, read by `main` and compared with that thread's timeout (DEC-020) |
 | Overrun | A periodic release skipped because the previous tick ran past it; counted by `PeriodicThread::overruns()` (DEC-020) |
 | Rejected push | A `tryPush()` refused because the queue is full or closed; counted by `BlockingQueue::rejected()` and logged by `main`, never by the producer (DEC-021) |
+| Guard | Condition checked when an event arrives; the transition fires only if it is true (e.g. `[no fire alarm]`). Guards on another FSM's state are evaluated by `AlarmLogic` and passed in as values (DEC-022) |
 | Composition root | `main()`, where real or simulated objects are created and injected |
 | Degraded mode | Running with a failed component after one FAULT alert |
 | Last Will | Message the broker publishes when the Pi disappears without a normal disconnect |
@@ -1475,3 +1502,4 @@ VigilSystem/                                  (repository = canonical copy; Clau
 | 1.7 | 2026-11-28 | DEC-019 (`AlarmLogic` contract, slice 1): header, §0.3, §C.5, §E.2, §E.4, §G.1, §G.2, §J (`AlarmLogic` implemented; `OutputPolicy` fix), §K.4 (60/60), §M.1, §M.2 (Ana's agreement), §M.3 (`requestRef` suggestion), Appendix B | David |
 | 1.8 | 2026-12-02 | DEC-020 (thread base classes, slice 2; `onStop()` recorded as David's own request): header, §0.3, §E.1, §E.3, §E.7, §F.4, §G.1, §G.2, §J (status as of 2 Dec: thread bases implemented; `ff414a9` committed; remote configured; documentation and change-plan versions), §J.1 (DR-11 partly resolved), §K.4 (90/90), §L.4 and §L.5 (change plan v1.4), §M.1, §M.2 (inform Ana), §M.3 (`FAULT(THREAD)` suggestion; git remote partly done), §M.4, Appendix B. `DESIGN_DECK_CHANGES.md` v1.4 updated in the same batch | David |
 | 1.9 | 2026-12-08 | DEC-021 (`AlarmControllerThread`, slice 2; amends DEC-018 (7)): header, §0.3, §E.1, §E.2, §E.7, §G.1, §G.2 (DEC-018 marked, DEC-021 added), §J (status as of 8 Dec, including Ana's work of 5–6 Dec; documentation version), §J.1 (DR-11), §K.4 (102/102), §M.1, §M.2, Appendix B. `CLAUDE.md` (local) updated in the same batch; no change to `DESIGN_DECK_CHANGES.md` or the Implementation Guide | David |
+| 1.10 | 2026-12-09 | DEC-022 (`FireFsm`, slice 3; amends DEC-004 4.1 b for the MQ-2; closes N-15): header, §0.3, §C.5, §E.3, §E.4, §E.7, §G.1, §G.2 (DEC-004 marked, DEC-022 added), §J (status as of 9 Dec; documentation version), §K.2 (AT-10), §K.4 (124/124), §L.4 and §L.5 (change plan v1.5), §M.1, §M.2, §N.1 (N-15), Appendix B. `DESIGN_DECK_CHANGES.md` v1.5 and `CLAUDE.md` (local) updated in the same batch; Implementation Guide unchanged | David |

@@ -29,4 +29,8 @@ struct IntrusionConfig {
     Duration entryDelay{30000};
 };
 
+struct FireConfig {
+    Duration silencePeriod{600000};  // 10 min (§E.8)
+};
+
 }  // namespace vigil

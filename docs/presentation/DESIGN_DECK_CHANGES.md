@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Document | `docs/presentation/DESIGN_DECK_CHANGES.md` |
-| Version | **1.4** — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
+| Version | **1.5** — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
 | Baseline | Design deck, **88 slides, 8 Nov 2026** ("old" numbers below refer to it) |
 | Result | **71 slides**, no annex |
-| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.8 (DEC-001…DEC-020); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
+| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.10 (DEC-001…DEC-022); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
 | Replaces | Draft 0.9 of this plan and the Portuguese change list `claude/VigilSystem – Presentation Changes (DEC-001 to DEC-006).md` |
 
 **Nothing in the deck has been changed yet.** Claude edits slides only when David authorizes it, and only the slides he authorizes (§3.4).
@@ -124,6 +124,10 @@ The Pi and the broker are ready for several homes (per-home `home_id`, users and
 ### 3.7 Thread base classes (DEC-020)
 
 `WorkerThread` now has two abstract subclasses: `PeriodicThread` (LocalInput, SafetySensors, PowerMonitor) and `QueueThread<T>` (AlarmController with `Event`, Comm with `CommCommand`). Slides affected: new 38 and 39 (class diagrams, §6.4), new 47 (controller flowchart, §5 row for old 54 + 57) and new 58 (Template Method row, §6.6). The thread table of new 59 (§6.3) does not change: its activation column is still true. If the detail class diagram (new 39) lists the operations of `WorkerThread`, it shows `onStart()` and `onStop()` (the latter added at David's own request).
+
+### 3.8 Fire FSM (DEC-022)
+
+The fire rules do not change; two texts do. The MQ-2 baseline is "no smoke": smoke already present when the warm-up ends is reported after the normal 5 reads, so a reboot during a fire still raises the alarm. Slides affected: new 13 (MQ-2 table, §6.1: one new row) and AT-10 (§6.7, acceptance table: second stimulus). The IR rows keep "first reading is the baseline". The fire FSM slide (new 44) and the fire flowchart text need no change.
 
 ---
 
@@ -333,6 +337,7 @@ Two tables side by side on slides 13, 14 and 16; one table on 15 and 17. Rows no
 | GPIO | 21 via 10 kΩ / 20 kΩ divider, bias disabled; LOW = smoke |
 | Sampling | 100 ms, continuous, armed or disarmed |
 | Warm-up | First 60 s: no events (value to be measured) |
+| Initialization | Baseline "no smoke": smoke present after the warm-up → SMOKE_DETECTED after 5 reads |
 | Smoke detected | 5 consecutive LOW reads → SMOKE_DETECTED |
 | Smoke cleared | 5 consecutive HIGH reads → SMOKE_CLEARED |
 | Fault | FAULT(MQ2) once; sensor ignored until reboot |
@@ -525,7 +530,7 @@ SOLID note (§3.3).
 | AT-07 | Remote control | App: arm; disarm with PIN; disarm during a fire alarm | Armed at once (no exit delay); disarmed; disarm during fire rejected, alarm continues | L2, L3 | Flexible Control |
 | AT-08 | PIN change from the app | Wrong current PIN; then correct PIN; reboot | Wrong: error, PIN unchanged. Correct: new PIN works after reboot; only a salted hash stored | L2 | PIN Management, Security |
 | AT-09 | IR glitch rejection | Armed; one isolated 100 ms pulse on the IR input | No event; no entry delay | L1 | Dual Detection |
-| AT-10 | MQ-2 warm-up | Cold boot in clean air | No smoke event during or after warm-up | L3 | Dual Detection |
+| AT-10 | MQ-2 warm-up | Cold boot in clean air; boot with smoke present | No smoke event in clean air; FIRE_ALARM ≈ 0.5 s after the warm-up with smoke | L3 | Dual Detection |
 | AT-11 | Mains failure and return | Unplug the 8.4 V adapter; plug it back | No reset; monitoring continues; POWER_LOST / POWER_RESTORED alerts; RGB colour changes | L3 | Power Resilience, Instant Alerts, Visual Status, Availability |
 | AT-12 | Low battery and safe state | On battery to ≤ 6.7 V, then ≤ 6.4 V; reconnect mains | LOW_BATTERY with voltage; SHUTDOWN alert, database closed, system keeps running; Pi boots on mains with the last state restored | L3 | Power Resilience |
 | AT-13 | Battery autonomy | Typical load on battery until safe state | ≥ 3 h (theoretical ≈ 4 h) | L3 | Power Resilience |

@@ -251,6 +251,29 @@ TEST(IntrusionFsm, PinCorrectDisarmsFromEveryActiveState) {
     }
 }
 
+TEST(IntrusionFsm, RemoteDisarmDuringFireDoesNothing) {
+    for (auto s : {IntrusionState::EXIT_DELAY, IntrusionState::ARMED,
+                   IntrusionState::ENTRY_DELAY, IntrusionState::INTRUSION_ALARM}) {
+        auto f = makeIn(s);
+        const auto before = f.nextDeadline();
+        const auto a = f.onEvent(kPinRemote, at(1), true);
+        EXPECT_EQ(f.state(), s);  // whoever is away cannot see the smoke (§E.4)
+        EXPECT_EQ(f.nextDeadline(), before);
+        expectNoComm(a);
+    }
+}
+
+TEST(IntrusionFsm, KeypadPinDuringFireStillDisarms) {
+    // No fire guard on purpose: the keypad PIN is how a fire alarm is silenced.
+    for (auto s : {IntrusionState::EXIT_DELAY, IntrusionState::ARMED,
+                   IntrusionState::ENTRY_DELAY, IntrusionState::INTRUSION_ALARM}) {
+        auto f = makeIn(s);
+        const auto a = f.onEvent(kPinLocal, at(1), true);
+        EXPECT_EQ(f.state(), IntrusionState::DISARMED);
+        expectSingleRecord(a, EventLogType::DISARMED, EventLogDetail::LOCAL);
+    }
+}
+
 TEST(IntrusionFsm, PinCorrectInDisarmedDoesNothing) {
     for (const auto& pin : {kPinLocal, kPinRemote}) {
         IntrusionFsm f{IntrusionConfig{}, IntrusionState::DISARMED};

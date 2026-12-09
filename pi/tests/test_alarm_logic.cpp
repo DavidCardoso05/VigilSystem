@@ -25,6 +25,10 @@ const Event kButton = ev(EventType::EVT_BUTTON_PRESS);
 const Event kRemoteArm = ev(EventType::EVT_REMOTE_ARM, EventSource::REMOTE);
 const Event kIr1 = ev(EventType::EVT_MOTION_DETECTED, EventSource::IR1);
 const Event kPinLocal = ev(EventType::EVT_PIN_CORRECT, EventSource::LOCAL);
+const Event kPinRemote = ev(EventType::EVT_PIN_CORRECT, EventSource::REMOTE);
+const Event kSmoke = ev(EventType::EVT_SMOKE_DETECTED, EventSource::MQ2);
+
+constexpr Duration kSilence{600000};
 
 // Builds an AlarmLogic already in the requested state (time base T0), reached through
 // handle() as in the real system. The boot status is discarded, so the next handle()
@@ -201,4 +205,97 @@ TEST(AlarmLogic, PinDuringIntrusionStopsEverything) {
     EXPECT_EQ(a.outputs.speaker, SpeakerBase::OFF);
     EXPECT_EQ(a.outputs.redLed, RedLedMode::OFF);
     EXPECT_FALSE(logic.nextDeadline().has_value());
+}
+
+// ---- fire (slice 3): only what the combination of both FSMs produces ----------
+// Fire transitions themselves are covered by test_fire_fsm.cpp.
+
+TEST(AlarmLogic, SmokeRaisesFireStatusToneAndFlashingLed) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    const AlarmActions a = logic.handle(kSmoke, at(1000));
+    EXPECT_EQ(logic.fireState(), FireState::FIRE_ALARM);
+    // The record comes before the status that reflects it (toFireStatus, N-15).
+    expectComm(a, {RecordEvent{EventLogType::FIRE_ALARM, EventLogDetail::DETECTED},
+                   PublishStatus{ArmedStatus::DISARMED, FireStatus::FIRE_ALARM}});
+    EXPECT_EQ(a.outputs.speaker, SpeakerBase::FIRE);
+    EXPECT_EQ(a.outputs.redLed, RedLedMode::FLASHING);
+}
+
+TEST(AlarmLogic, FireToneHasPriorityOverIntrusionTone) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::INTRUSION_ALARM);
+    const AlarmActions a = logic.handle(kSmoke, at(40000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::INTRUSION_ALARM);  // both alarms stand
+    expectComm(a, {RecordEvent{EventLogType::FIRE_ALARM, EventLogDetail::DETECTED},
+                   PublishStatus{ArmedStatus::INTRUSION_ALARM, FireStatus::FIRE_ALARM}});
+    EXPECT_EQ(a.outputs.speaker, SpeakerBase::FIRE);
+}
+
+TEST(AlarmLogic, KeypadPinDuringFireSilencesAndDisarms) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    logic.handle(kSmoke, at(1000));
+    const AlarmActions a = logic.handle(kPinLocal, at(2000));
+    EXPECT_EQ(logic.fireState(), FireState::SILENCED);
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+    // One event, both FSMs: fire record, intrusion record, then one status with both changes.
+    expectComm(a, {RecordEvent{EventLogType::ALARM_SILENCED, EventLogDetail::FIRE},
+                   RecordEvent{EventLogType::DISARMED, EventLogDetail::LOCAL},
+                   PublishStatus{ArmedStatus::DISARMED, FireStatus::SILENCED}});
+    EXPECT_EQ(a.outputs.speaker, SpeakerBase::OFF);
+    EXPECT_EQ(a.outputs.redLed, RedLedMode::OFF);
+}
+
+TEST(AlarmLogic, ExitDeadlineAtSmokeInstantDoesNotArm) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::EXIT_DELAY);
+    // The exit delay ends at the same instant smoke is detected: the intrusion side sees
+    // the fire state after the fire step, so the house is not armed during a fire.
+    const AlarmActions a = logic.handle(kSmoke, T0 + kExit);
+    EXPECT_EQ(logic.fireState(), FireState::FIRE_ALARM);
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::EXIT_DELAY);
+    expectComm(a, {RecordEvent{EventLogType::FIRE_ALARM, EventLogDetail::DETECTED},
+                   PublishStatus{ArmedStatus::DISARMED, FireStatus::FIRE_ALARM}});
+}
+
+TEST(AlarmLogic, RemoteDisarmDuringFireLeavesEverything) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    logic.handle(kSmoke, at(1000));
+    const AlarmActions a = logic.handle(kPinRemote, at(2000));
+    EXPECT_EQ(logic.fireState(), FireState::FIRE_ALARM);
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::ARMED);
+    expectComm(a, {});
+    EXPECT_EQ(a.outputs.speaker, SpeakerBase::FIRE);
+}
+
+TEST(AlarmLogic, NextDeadlineIsEarliestOfBoth) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    logic.handle(kSmoke, at(1000));
+    logic.handle(kPinLocal, at(2000));  // silence until 2000 + 10 min
+    EXPECT_EQ(logic.nextDeadline(), at(2000) + kSilence);
+
+    logic.handle(kButton, at(3000));    // allowed while SILENCED: exit delay until 63000
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::EXIT_DELAY);
+    EXPECT_EQ(logic.nextDeadline(), at(3000) + kExit);  // the intrusion one is earlier
+
+    logic.handle(kPinLocal, at(4000));  // cancels the exit delay; the silence remains
+    EXPECT_EQ(logic.nextDeadline(), at(2000) + kSilence);
+}
+
+TEST(AlarmLogic, SilenceExpiryWithSmokePublishesFireAgain) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    logic.handle(kSmoke, at(1000));
+    logic.handle(kPinLocal, at(2000));
+    const AlarmActions a = logic.handle(kTick, at(2000) + kSilence);
+    EXPECT_EQ(logic.fireState(), FireState::FIRE_ALARM);
+    expectComm(a, {RecordEvent{EventLogType::FIRE_ALARM, EventLogDetail::REACTIVATED},
+                   PublishStatus{ArmedStatus::DISARMED, FireStatus::FIRE_ALARM}});
+    EXPECT_EQ(a.outputs.speaker, SpeakerBase::FIRE);
+}
+
+TEST(AlarmLogic, ButtonDuringFireBeepIsDropped) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    logic.handle(kSmoke, at(1000));
+    const AlarmActions a = logic.handle(kButton, at(2000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);  // guard: no arming in a fire
+    expectComm(a, {});
+    EXPECT_FALSE(a.outputs.beep.has_value());  // error beep dropped under the fire tone
+    EXPECT_EQ(a.outputs.speaker, SpeakerBase::FIRE);
 }

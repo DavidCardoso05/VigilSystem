@@ -34,6 +34,7 @@ add_library(vigil_core STATIC
   src/devices/PinEntry.cpp
   src/devices/PowerSupplyMonitor.cpp
   src/logic/AlarmLogic.cpp
+  src/logic/FireFsm.cpp
   src/logic/IntrusionFsm.cpp
   src/logic/OutputPolicy.cpp
   src/outputs/AlarmOutputs.cpp

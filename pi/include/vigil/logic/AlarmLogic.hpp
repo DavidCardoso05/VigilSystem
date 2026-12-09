@@ -7,8 +7,13 @@
 // It decides but does not act: each call returns an AlarmActions "receipt" that the
 // controller executes (outputs to the driver and RGB lines, commands to CommThread).
 //
-// Current scope: intrusion only. Fire is always inactive, power is always mains and the
-// network state is never changed yet; the fire, power and PIN rules join here later.
+// Fire first: every event goes to FireFsm, then to IntrusionFsm, which receives the fire
+// state as it is after the fire step (a fire that starts now already blocks arming). The
+// same keypad PIN therefore silences a fire and disarms the intrusion side, with no code
+// here. Records come out fire, then intrusion, then the status.
+//
+// Current scope: intrusion and fire. Power is always mains, the network state is never
+// changed yet and the PIN is checked before the event; power and PIN rules join later.
 
 #include <array>
 #include <cstddef>
@@ -19,6 +24,7 @@
 #include "vigil/core/Event.hpp"
 #include "vigil/core/Time.hpp"
 #include "vigil/logic/DesiredOutputs.hpp"
+#include "vigil/logic/FireFsm.hpp"
 #include "vigil/logic/IntrusionFsm.hpp"
 #include "vigil/logic/OutputPolicy.hpp"
 #include "vigil/logic/States.hpp"
@@ -45,7 +51,8 @@ class AlarmLogic {
 public:
     // initial is the state restored at boot from the last ARMED/DISARMED event, so it must
     // be ARMED or DISARMED (otherwise IntrusionFsm throws std::invalid_argument).
-    AlarmLogic(IntrusionConfig cfg, IntrusionState initial);
+    // The fire side always starts NORMAL (it is not restored).
+    AlarmLogic(IntrusionConfig cfg, IntrusionState initial, FireConfig fireCfg = {});
 
     // The only entry point. Applies any deadline that has expired by `now`, then ev.
     // On a queue timeout the controller passes Event{} (EVT_TICK).
@@ -54,16 +61,18 @@ public:
     // always carries the status, which replaces a stale retained status after a reboot.
     AlarmActions handle(const Event& ev, Time now);
 
-    // Earliest pending deadline, or nullopt if none. The controller wakes at this time
+    // Earliest pending deadline of both FSMs, or nullopt if none. The controller wakes at this time
     // or after 1 s, whichever comes first (the 1 s heartbeat limit is not applied here).
     std::optional<Time> nextDeadline() const;
 
     IntrusionState intrusionState() const { return intrusion_.state(); }
+    FireState fireState() const { return fire_.state(); }
 
 private:
     PublishStatus snapshot() const;                // state as the app sees it
     OutputInputs outputInputs(Feedback fb) const;  // what OutputPolicy needs
 
+    FireFsm fire_;            // declared before intrusion_: it is always asked first
     IntrusionFsm intrusion_;
     OutputPolicy policy_;
     NetworkState network_ = NetworkState::NET_LOST;  // lost until the broker accepts us

@@ -14,11 +14,13 @@ enum class EventType : std::uint8_t {
     EVT_BUTTON_PRESS, 
     EVT_MOTION_DETECTED,
     EVT_REMOTE_ARM,
-    EVT_PIN_CORRECT
+    EVT_PIN_CORRECT,
+    EVT_SMOKE_DETECTED,  // MQ-2 confirmed active (5 reads)
+    EVT_SMOKE_CLEARED    // MQ-2 confirmed inactive again
 };
 
 enum class EventSource : std::uint8_t {
-    NONE, IR1, IR2, LOCAL, REMOTE
+    NONE, IR1, IR2, LOCAL, REMOTE, MQ2
 };
 
 struct Event {
