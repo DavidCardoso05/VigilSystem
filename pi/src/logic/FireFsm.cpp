@@ -53,7 +53,12 @@ void FireFsm::handle(const Event& ev, FsmActions& out, Time now) {
         case EventType::EVT_BUTTON_PRESS:
         case EventType::EVT_MOTION_DETECTED:
         case EventType::EVT_REMOTE_ARM:
-            return;  // not fire events
+        case EventType::EVT_PIN_SUBMITTED:
+        case EventType::EVT_REMOTE_DISARM:
+        case EventType::EVT_CHANGE_PIN:
+        case EventType::EVT_PIN_SAVED:
+        case EventType::EVT_PIN_SAVE_FAILED:
+            return;  // not fire events (PIN events reach the FSMs only as EVT_PIN_CORRECT)
     }
 }
 

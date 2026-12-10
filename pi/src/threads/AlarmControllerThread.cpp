@@ -39,10 +39,16 @@ void AlarmControllerThread::onWake(std::optional<Event> item, Time now) {
 void AlarmControllerThread::process(const Event& ev, Time now) {
     const AlarmActions actions = logic_.handle(ev, now);
     outputs_.apply(actions.outputs, now);  // 1. local alarm first
-    sendComm(actions);                     // 2. then log events and status
+    if (sendComm(actions)) {               // 2. then log events and status
+        // SavePin did not fit the CommQueue: nothing was written, so AlarmLogic must drop
+        // the pending PIN exactly as for a failed save (DEC-023). Recursion depth is 1:
+        // EVT_PIN_SAVE_FAILED never produces another SavePin.
+        process(Event{EventType::EVT_PIN_SAVE_FAILED, EventSource::NONE, now}, now);
+    }
 }
 
-void AlarmControllerThread::sendComm(const AlarmActions& actions) {
+bool AlarmControllerThread::sendComm(const AlarmActions& actions) {
+    bool savePinRefused = false;
     bool hasNewStatus = false;
     for (std::size_t i = 0; i < actions.commCount; ++i) {
         if (std::holds_alternative<PublishStatus>(actions.comm[i])) {
@@ -64,9 +70,12 @@ void AlarmControllerThread::sendComm(const AlarmActions& actions) {
         }
         if (const auto* status = std::get_if<PublishStatus>(&actions.comm[i])) {
             pendingStatus_ = *status;  // retried at the next wake-up
+        } else if (std::holds_alternative<SavePin>(actions.comm[i])) {
+            savePinRefused = true;     // reported to AlarmLogic by process()
         }
         // A refused RecordEvent is lost; the CommQueue has counted it (rejected()).
     }
+    return savePinRefused;
 }
 
 }  // namespace vigil

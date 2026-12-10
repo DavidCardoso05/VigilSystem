@@ -21,6 +21,9 @@ add_executable(vigil_tests
   test_fire_fsm.cpp
   test_intrusion_fsm.cpp
   test_periodic_thread.cpp
+  test_pin_digits.cpp
+  test_pin_guard.cpp
+  test_pin_hasher.cpp
   test_queue_thread.cpp
   test_worker_thread.cpp)
 target_compile_options(vigil_tests PRIVATE -Wall -Wextra -Wpedantic)

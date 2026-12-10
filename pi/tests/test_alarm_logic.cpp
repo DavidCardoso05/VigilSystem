@@ -6,8 +6,10 @@
 
 #include <cstddef>
 #include <initializer_list>
+#include <string>
 
 #include "vigil/logic/AlarmLogic.hpp"
+#include "vigil/logic/PinHasher.hpp"
 
 using namespace vigil;
 
@@ -24,8 +26,30 @@ const Event kTick = ev(EventType::EVT_TICK);
 const Event kButton = ev(EventType::EVT_BUTTON_PRESS);
 const Event kRemoteArm = ev(EventType::EVT_REMOTE_ARM, EventSource::REMOTE);
 const Event kIr1 = ev(EventType::EVT_MOTION_DETECTED, EventSource::IR1);
-const Event kPinLocal = ev(EventType::EVT_PIN_CORRECT, EventSource::LOCAL);
-const Event kPinRemote = ev(EventType::EVT_PIN_CORRECT, EventSource::REMOTE);
+// PINs (slice 4): producers send the digits; AlarmLogic checks them against testPin().
+PinDigits digits(const char* d) {
+    PinDigits p;
+    p.assign(d, std::char_traits<char>::length(d));
+    return p;
+}
+// The PIN in use in every test: "1234". Hashed once (20 000 iterations, a few ms).
+const PinHash& testPin() {
+    static const PinHash h = PinHasher::hash(digits("1234"));
+    return h;
+}
+Event withPin(EventType type, EventSource src, const char* d) {
+    Event e = ev(type, src);
+    e.pin = digits(d);
+    return e;
+}
+Event changePin(const char* current, const char* next) {
+    Event e = withPin(EventType::EVT_CHANGE_PIN, EventSource::REMOTE, current);
+    e.newPin = digits(next);
+    return e;
+}
+const Event kPinLocal = withPin(EventType::EVT_PIN_SUBMITTED, EventSource::LOCAL, "1234");
+const Event kPinRemote = withPin(EventType::EVT_REMOTE_DISARM, EventSource::REMOTE, "1234");
+const Event kWrongLocal = withPin(EventType::EVT_PIN_SUBMITTED, EventSource::LOCAL, "9999");
 const Event kSmoke = ev(EventType::EVT_SMOKE_DETECTED, EventSource::MQ2);
 
 constexpr Duration kSilence{600000};
@@ -36,8 +60,8 @@ constexpr Duration kSilence{600000};
 AlarmLogic makeLogicIn(IntrusionState s) {
     const bool armedSide = s == IntrusionState::ARMED || s == IntrusionState::ENTRY_DELAY ||
                            s == IntrusionState::INTRUSION_ALARM;
-    AlarmLogic logic{IntrusionConfig{},
-                     armedSide ? IntrusionState::ARMED : IntrusionState::DISARMED};
+    AlarmLogic logic{AlarmLogicConfig{},
+                     armedSide ? IntrusionState::ARMED : IntrusionState::DISARMED, testPin()};
     logic.handle(kTick, T0);  // boot status
 
     switch (s) {
@@ -79,13 +103,13 @@ void expectBeep(const AlarmActions& a, Beep expected) {
 // ---- boot status ------------------------------------------------------------
 
 TEST(AlarmLogic, FirstTickPublishesDisarmedStatus) {
-    AlarmLogic logic{IntrusionConfig{}, IntrusionState::DISARMED};
+    AlarmLogic logic{AlarmLogicConfig{}, IntrusionState::DISARMED, testPin()};
     const AlarmActions a = logic.handle(kTick, T0);
     expectComm(a, {PublishStatus{ArmedStatus::DISARMED, FireStatus::NORMAL, PowerStatus::GRID}});
 }
 
 TEST(AlarmLogic, FirstTickPublishesArmedWhenRestoredArmed) {
-    AlarmLogic logic{IntrusionConfig{}, IntrusionState::ARMED};
+    AlarmLogic logic{AlarmLogicConfig{}, IntrusionState::ARMED, testPin()};
     const AlarmActions a = logic.handle(kTick, T0);
     expectComm(a, {PublishStatus{ArmedStatus::ARMED}});
 }
@@ -183,7 +207,7 @@ TEST(AlarmLogic, NextDeadlineFollowsIntrusionFsm) {
 // ---- end to end (slice 1 integration point) ---------------------------------
 
 TEST(AlarmLogic, DoorOpensWhileArmedEndsInIntrusionTone) {
-    AlarmLogic logic{IntrusionConfig{}, IntrusionState::ARMED};
+    AlarmLogic logic{AlarmLogicConfig{}, IntrusionState::ARMED, testPin()};
     logic.handle(kTick, T0);  // boot status
 
     const AlarmActions entry = logic.handle(kIr1, at(1000));
@@ -298,4 +322,165 @@ TEST(AlarmLogic, ButtonDuringFireBeepIsDropped) {
     expectComm(a, {});
     EXPECT_FALSE(a.outputs.beep.has_value());  // error beep dropped under the fire tone
     EXPECT_EQ(a.outputs.speaker, SpeakerBase::FIRE);
+}
+
+// ---- PIN (slice 4): the check sequence in AlarmLogic --------------------------
+// PinHasher and PinGuard are tested on their own; these tests cover the order of the checks
+// (§E.4) and what reaches the FSMs.
+
+namespace {
+// Five wrong keypad PINs at `when`: the 5th starts the lockout.
+void lockOut(AlarmLogic& logic, Time when) {
+    for (int i = 0; i < 5; ++i) {
+        logic.handle(kWrongLocal, when);
+    }
+}
+}  // namespace
+
+TEST(AlarmLogic, KeypadCorrectPinDisarms) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    const AlarmActions a = logic.handle(kPinLocal, at(1000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+    expectComm(a, {RecordEvent{EventLogType::DISARMED, EventLogDetail::LOCAL},
+                   PublishStatus{ArmedStatus::DISARMED}});
+    expectBeep(a, Beep::KEY);
+}
+
+TEST(AlarmLogic, KeypadWrongPinCountsAndBlinks) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    const AlarmActions a = logic.handle(kWrongLocal, at(1000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::ARMED);
+    expectComm(a, {RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::LOCAL}});
+    EXPECT_TRUE(a.outputs.redErrorBlink);
+}
+
+TEST(AlarmLogic, KeypadPinDuringLockoutIsNotChecked) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    lockOut(logic, at(1000));
+    const AlarmActions a = logic.handle(kPinLocal, at(2000));  // the right PIN
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::ARMED);   // not even checked
+    expectComm(a, {});
+    expectBeep(a, Beep::ERROR);
+}
+
+TEST(AlarmLogic, ImpossibleLengthCountsAsWrong) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    for (const char* d : {"123", "1234000"}) {  // 3 and 7 digits can never be a PIN
+        const AlarmActions a =
+            logic.handle(withPin(EventType::EVT_PIN_SUBMITTED, EventSource::LOCAL, d), at(1000));
+        expectComm(a, {RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::LOCAL}});
+    }
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::ARMED);
+}
+
+TEST(AlarmLogic, RemoteDisarmWithCorrectPinDisarms) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    const AlarmActions a = logic.handle(kPinRemote, at(1000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+    expectComm(a, {RecordEvent{EventLogType::DISARMED, EventLogDetail::REMOTE},
+                   PublishStatus{ArmedStatus::DISARMED}});
+}
+
+TEST(AlarmLogic, RemoteDisarmDuringFireIsNotChecked) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    for (int i = 0; i < 4; ++i) {
+        logic.handle(kWrongLocal, at(1000));
+    }
+    logic.handle(kSmoke, at(2000));
+    const AlarmActions a =
+        logic.handle(withPin(EventType::EVT_REMOTE_DISARM, EventSource::REMOTE, "9999"), at(3000));
+    expectComm(a, {});  // fire first: no hash, not counted (DEC-022 4)
+    // The next wrong PIN is the 5th, not the 6th: the remote attempt was not counted.
+    const AlarmActions fifth = logic.handle(kWrongLocal, at(4000));
+    expectComm(fifth, {RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::LOCAL},
+                       RecordEvent{EventLogType::PIN_LOCKOUT, EventLogDetail::LOCAL}});
+}
+
+TEST(AlarmLogic, RemoteDisarmWhenDisarmedIsNotChecked) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    for (int i = 0; i < 4; ++i) {
+        logic.handle(kWrongLocal, at(1000));
+    }
+    const AlarmActions a =
+        logic.handle(withPin(EventType::EVT_REMOTE_DISARM, EventSource::REMOTE, "9999"), at(2000));
+    expectComm(a, {});  // ALREADY_DISARMED comes before the PIN (§E.4)
+    const AlarmActions fifth = logic.handle(kWrongLocal, at(3000));
+    expectComm(fifth, {RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::LOCAL},
+                       RecordEvent{EventLogType::PIN_LOCKOUT, EventLogDetail::LOCAL}});
+}
+
+TEST(AlarmLogic, InjectedPinCorrectIsIgnored) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    // A producer must never be able to disarm by sending the internal "verified" event.
+    for (EventSource src : {EventSource::LOCAL, EventSource::REMOTE}) {
+        const AlarmActions a = logic.handle(ev(EventType::EVT_PIN_CORRECT, src), at(1000));
+        expectComm(a, {});
+    }
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::ARMED);
+}
+
+TEST(AlarmLogic, ChangePinSendsSavePinAndKeepsTheOldPin) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    const AlarmActions a = logic.handle(changePin("1234", "5678"), at(1000));
+    ASSERT_EQ(a.commCount, 1u);
+    ASSERT_TRUE(std::holds_alternative<SavePin>(a.comm[0]));
+    EXPECT_TRUE(PinHasher::verify(digits("5678"), std::get<SavePin>(a.comm[0]).hash));
+    // Not saved yet: the old PIN is still the one in use (§E.4).
+    logic.handle(kPinLocal, at(2000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+}
+
+TEST(AlarmLogic, PinSavedSwitchesThePinAndLogs) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    logic.handle(changePin("1234", "5678"), at(1000));
+    const AlarmActions saved = logic.handle(ev(EventType::EVT_PIN_SAVED), at(1100));
+    expectComm(saved, {RecordEvent{EventLogType::PIN_CHANGED}});
+
+    const AlarmActions old = logic.handle(kPinLocal, at(2000));  // "1234" is no longer valid
+    expectComm(old, {RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::LOCAL}});
+    logic.handle(withPin(EventType::EVT_PIN_SUBMITTED, EventSource::LOCAL, "5678"), at(3000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+}
+
+TEST(AlarmLogic, PinSaveFailedKeepsTheOldPin) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    logic.handle(changePin("1234", "5678"), at(1000));
+    expectComm(logic.handle(ev(EventType::EVT_PIN_SAVE_FAILED), at(1100)), {});
+    // A late EVT_PIN_SAVED with nothing pending changes nothing.
+    expectComm(logic.handle(ev(EventType::EVT_PIN_SAVED), at(1200)), {});
+    logic.handle(kPinLocal, at(2000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+}
+
+TEST(AlarmLogic, ChangePinWhilePendingIsBusy) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    ASSERT_EQ(logic.handle(changePin("1234", "5678"), at(1000)).commCount, 1u);  // SavePin
+    const AlarmActions busy = logic.handle(changePin("1234", "8765"), at(1100));
+    expectComm(busy, {});  // BUSY: no second SavePin while one is pending
+}
+
+TEST(AlarmLogic, ChangePinWithInvalidNewPinDoesNotCount) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    for (int i = 0; i < 4; ++i) {
+        logic.handle(kWrongLocal, at(1000));
+    }
+    expectComm(logic.handle(changePin("1234", "12"), at(2000)), {});  // INVALID_NEW_PIN
+    // The current PIN was right, so the counter went back to 0: one wrong PIN does not lock.
+    expectComm(logic.handle(kWrongLocal, at(3000)),
+               {RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::LOCAL}});
+}
+
+TEST(AlarmLogic, ChangePinDuringLockoutIsNotChecked) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    lockOut(logic, at(1000));
+    expectComm(logic.handle(changePin("1234", "5678"), at(2000)), {});  // LOCKED_OUT
+}
+
+TEST(AlarmLogic, NextDeadlineIncludesTheLockout) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    lockOut(logic, at(1000));
+    EXPECT_EQ(logic.nextDeadline(), at(1000) + Duration{300000});
+    logic.handle(kTick, at(1000) + Duration{300000});  // lockout over
+    EXPECT_FALSE(logic.nextDeadline().has_value());
+    logic.handle(kPinLocal, at(400000));  // checked again
 }

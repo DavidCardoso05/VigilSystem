@@ -1,5 +1,7 @@
 #include "vigil/logic/AlarmLogic.hpp"
 
+#include "vigil/logic/PinHasher.hpp"
+
 namespace vigil {
 
 namespace {
@@ -49,19 +51,33 @@ void append(AlarmActions& out, const FsmActions& fsm) {
 }
 }  // namespace
 
-AlarmLogic::AlarmLogic(IntrusionConfig cfg, IntrusionState initial, FireConfig fireCfg)
-    : fire_(fireCfg), intrusion_(cfg, initial) {}
+AlarmLogic::AlarmLogic(AlarmLogicConfig cfg, IntrusionState initial, PinHash pin)
+    : fire_(cfg.fire), intrusion_(cfg.intrusion, initial), guard_(cfg.pinGuard), pinHash_(pin) {}
 
 AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
+    // Expired deadlines first: an ended lockout resets the counter, and an ended fire
+    // silence is applied, so the PIN checks below see the fire state as it is now.
+    guard_.onTick(now);
+    const FsmActions fireDeadline = fire_.onEvent(Event{EventType::EVT_TICK, EventSource::NONE, now}, now);
+
+    FsmActions pin;
+    std::optional<SavePin> save;
+    const Event fsmEvent = checkPin(ev, now, pin, save);
+
     // Fire first, and the intrusion side sees the fire state AFTER the fire step: if smoke
     // is detected at the instant the exit delay ends, the house is not armed.
-    const FsmActions fire = fire_.onEvent(ev, now);
+    const FsmActions fire = fire_.onEvent(fsmEvent, now);
     const bool fireAlarmActive = fire_.state() == FireState::FIRE_ALARM;
-    const FsmActions intrusion = intrusion_.onEvent(ev, now, fireAlarmActive);
+    const FsmActions intrusion = intrusion_.onEvent(fsmEvent, now, fireAlarmActive);
 
     AlarmActions out;
-    append(out, fire);       // causal order: fire records, then intrusion records
+    append(out, fireDeadline);  // causal order: what time did, the PIN check, fire, intrusion
+    append(out, pin);
+    append(out, fire);
     append(out, intrusion);
+    if (save) {
+        out.add(*save);
+    }
 
     // Compared with the last status sent, not derived from the transition: internal
     // changes the app cannot see (exit and entry delay) publish nothing, and new state
@@ -74,16 +90,99 @@ AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
 
     // Recomputed after every event, even when nothing changed: AlarmOutputs skips a
     // sequence that is already playing.
-    // One feedback slot: the first one asked for, in dispatch order (the fire side asks for
-    // none today, so this is the intrusion feedback).
-    const Feedback feedback = fire.feedback != Feedback::NONE ? fire.feedback : intrusion.feedback;
+    // One feedback slot: the first one asked for, in dispatch order (PIN, fire, intrusion).
+    Feedback feedback = pin.feedback;
+    if (feedback == Feedback::NONE) {
+        feedback = fire.feedback != Feedback::NONE ? fire.feedback : intrusion.feedback;
+    }
     out.outputs = policy_.compute(outputInputs(feedback));
     return out;
 }
 
 std::optional<Time> AlarmLogic::nextDeadline() const {
-    // Each deadline lives in the FSM that uses it; each FSM applies its own expired one.
-    return earliest(fire_.nextDeadline(), intrusion_.nextDeadline());
+    // Each deadline lives in the class that uses it; each one applies its own expired one.
+    return earliest(earliest(fire_.nextDeadline(), intrusion_.nextDeadline()),
+                    guard_.nextDeadline());
+}
+
+bool AlarmLogic::verified(const PinDigits& pin) const {
+    // A length that can never be a PIN is wrong without spending 20-50 ms on a hash.
+    // The valid lengths are public (§E.4), so skipping the hash reveals nothing.
+    if (pin.size() < kPinMinDigits || pin.size() > kPinMaxDigits) {
+        return false;
+    }
+    return PinHasher::verify(pin, pinHash_);
+}
+
+Event AlarmLogic::checkPin(const Event& ev, Time now, FsmActions& out,
+                           std::optional<SavePin>& save) {
+    const Event tick{EventType::EVT_TICK, EventSource::NONE, ev.timestamp};
+
+    switch (ev.type) {
+        case EventType::EVT_PIN_CORRECT:
+            return tick;  // never trusted from outside: it would skip the check
+
+        case EventType::EVT_PIN_SUBMITTED:  // keypad
+            if (guard_.lockedOut(now)) {
+                out.feedback = Feedback::ERROR_BEEP;  // not checked, not even during a fire
+                return tick;
+            }
+            if (verified(ev.pin)) {
+                guard_.onCorrect();
+                out.feedback = Feedback::KEY_BEEP;  // a valid PIN with nothing active: beep only
+                return Event{EventType::EVT_PIN_CORRECT, EventSource::LOCAL, ev.timestamp};
+            }
+            out = guard_.onWrong(EventSource::LOCAL, now);
+            out.feedback = Feedback::WRONG_PIN_BLINK;
+            return tick;
+
+        case EventType::EVT_REMOTE_DISARM:
+            // §E.4 order: fire, already disarmed, lockout, PIN. The first three end here
+            // without a hash and without counting (the replies come in slice 6).
+            if (fire_.state() == FireState::FIRE_ALARM ||
+                intrusion_.state() == IntrusionState::DISARMED || guard_.lockedOut(now)) {
+                return tick;
+            }
+            if (verified(ev.pin)) {
+                guard_.onCorrect();
+                return Event{EventType::EVT_PIN_CORRECT, EventSource::REMOTE, ev.timestamp};
+            }
+            out = guard_.onWrong(EventSource::REMOTE, now);
+            return tick;
+
+        case EventType::EVT_CHANGE_PIN:
+            // §E.4 order: lockout, current PIN, new PIN format, save already pending.
+            if (guard_.lockedOut(now)) {
+                return tick;
+            }
+            if (!verified(ev.pin)) {
+                out = guard_.onWrong(EventSource::REMOTE, now);
+                return tick;
+            }
+            guard_.onCorrect();
+            if (ev.newPin.size() < kPinMinDigits || ev.newPin.size() > kPinMaxDigits ||
+                pendingHash_) {
+                return tick;  // INVALID_NEW_PIN or BUSY (replies: slice 6)
+            }
+            pendingHash_ = PinHasher::hash(ev.newPin);  // second hash; the digits stay here
+            save = SavePin{*pendingHash_};
+            return tick;
+
+        case EventType::EVT_PIN_SAVED:
+            if (pendingHash_) {  // the PIN in RAM changes only now (§E.4)
+                pinHash_ = *pendingHash_;
+                pendingHash_.reset();
+                out.add(RecordEvent{EventLogType::PIN_CHANGED});
+            }
+            return tick;
+
+        case EventType::EVT_PIN_SAVE_FAILED:
+            pendingHash_.reset();  // the old PIN stays in use
+            return tick;
+
+        default:
+            return ev;  // not a PIN event: the FSMs see it unchanged
+    }
 }
 
 PublishStatus AlarmLogic::snapshot() const {

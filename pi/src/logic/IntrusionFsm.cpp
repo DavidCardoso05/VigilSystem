@@ -113,6 +113,13 @@ void IntrusionFsm::handle(const Event& ev, FsmActions& out, Time now, bool fireA
         case EventType::EVT_SMOKE_DETECTED:
         case EventType::EVT_SMOKE_CLEARED:
             return;  // fire events: FireFsm's
+
+        case EventType::EVT_PIN_SUBMITTED:
+        case EventType::EVT_REMOTE_DISARM:
+        case EventType::EVT_CHANGE_PIN:
+        case EventType::EVT_PIN_SAVED:
+        case EventType::EVT_PIN_SAVE_FAILED:
+            return;  // PIN events are checked by AlarmLogic; only EVT_PIN_CORRECT reaches here
     }
 }
 

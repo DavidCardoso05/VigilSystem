@@ -1,6 +1,7 @@
 #pragma once
 // State enums and small value types shared by the logic package.
 
+#include <cstddef>
 #include <cstdint>
 
 #include "vigil/core/CommCommand.hpp"
@@ -32,5 +33,14 @@ struct IntrusionConfig {
 struct FireConfig {
     Duration silencePeriod{600000};  // 10 min (§E.8)
 };
+
+struct PinGuardConfig {
+    unsigned maxFailures = 5;        // §E.8
+    Duration lockout{300000};        // 5 min (§E.8)
+};
+
+// A valid PIN has 4 to 6 digits (§E.4). PinEntry buffers up to 8, so longer is possible.
+inline constexpr std::size_t kPinMinDigits = 4;
+inline constexpr std::size_t kPinMaxDigits = 6;
 
 }  // namespace vigil

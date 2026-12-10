@@ -20,7 +20,9 @@
 //    believes every status it returns was sent, so without this the app could keep a stale
 //    retained status for hours (DEC-018 consequence);
 //  - RecordEvent: lost. The CommQueue counts it (rejected()) and main logs it; this thread
-//    never calls syslog(), which can block (DEC-021, decision 5).
+//    never calls syslog(), which can block (DEC-021, decision 5);
+//  - SavePin: nothing was stored, so the thread tells AlarmLogic at once with an
+//    EVT_PIN_SAVE_FAILED, the same path as a failed save (DEC-023).
 //
 // No disk or network I/O, no allocation, no logging (§C.7).
 //
@@ -66,7 +68,7 @@ private:
 
     // The only path from an event to its actions, shared by onStart() and onWake().
     void process(const Event& ev, Time now);
-    void sendComm(const AlarmActions& actions);
+    bool sendComm(const AlarmActions& actions);  // true if a SavePin was refused
 
     AlarmLogic& logic_;
     AlarmOutputs& outputs_;

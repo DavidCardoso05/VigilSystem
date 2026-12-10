@@ -28,6 +28,7 @@
 #include "vigil/hw/IGpioOutput.hpp"
 #include "vigil/hw/IPwm.hpp"
 #include "vigil/logic/AlarmLogic.hpp"
+#include "vigil/logic/PinHasher.hpp"
 #include "vigil/outputs/AlarmOutputs.hpp"
 #include "vigil/outputs/Tones.hpp"
 #include "vigil/threads/AlarmControllerThread.hpp"
@@ -129,12 +130,40 @@ Event ev(EventType type, EventSource src = EventSource::NONE) {
     return Event{type, src, Clock::now()};
 }
 
+PinDigits digits(const char* d) {
+    PinDigits p;
+    p.assign(d, std::char_traits<char>::length(d));
+    return p;
+}
+// The PIN in use: "1234", hashed once.
+const PinHash& testPin() {
+    static const PinHash h = PinHasher::hash(digits("1234"));
+    return h;
+}
+// Keypad '#' after typing the test PIN.
+Event keypadPin() {
+    Event e = ev(EventType::EVT_PIN_SUBMITTED, EventSource::LOCAL);
+    e.pin = digits("1234");
+    return e;
+}
+Event changePin(const char* current, const char* next) {
+    Event e = ev(EventType::EVT_CHANGE_PIN, EventSource::REMOTE);
+    e.pin = digits(current);
+    e.newPin = digits(next);
+    return e;
+}
+AlarmLogicConfig configWith(IntrusionConfig intrusion) {
+    AlarmLogicConfig c;
+    c.intrusion = intrusion;
+    return c;
+}
+
 // Everything the controller needs, built as main will build it. The thread is declared
 // last, so it is destroyed (and joined) first.
 struct Rig {
     Rig(IntrusionState initial, std::size_t commCapacity = 16,
         IntrusionConfig cfg = IntrusionConfig{})
-        : comm(commCapacity), logic(cfg, initial) {}
+        : comm(commCapacity), logic(configWith(cfg), initial, testPin()) {}
 
     FakePwm pwm;
     FakeGpioOutput red, green, blue;
@@ -255,7 +284,7 @@ TEST(AlarmControllerThread, NewerStatusReplacesPending) {
     ASSERT_TRUE(eventually([&] { return rig.comm.highWater() == 1; }));
 
     ASSERT_TRUE(rig.events.tryPush(ev(EventType::EVT_REMOTE_ARM, EventSource::REMOTE)));
-    ASSERT_TRUE(rig.events.tryPush(ev(EventType::EVT_PIN_CORRECT, EventSource::LOCAL)));
+    ASSERT_TRUE(rig.events.tryPush(keypadPin()));
     // DISARMED again: the red LED is stopped after it was turned on, so both events have
     // been processed while the CommQueue was still full.
     ASSERT_TRUE(eventually([&] {
@@ -297,7 +326,7 @@ TEST(AlarmControllerThread, ClosedEventQueueDeliversAllThenStops) {
     ASSERT_TRUE(isStatus(rig.popComm(), ArmedStatus::DISARMED));
 
     ASSERT_TRUE(rig.events.tryPush(ev(EventType::EVT_REMOTE_ARM, EventSource::REMOTE)));
-    ASSERT_TRUE(rig.events.tryPush(ev(EventType::EVT_PIN_CORRECT, EventSource::LOCAL)));
+    ASSERT_TRUE(rig.events.tryPush(keypadPin()));
     rig.events.close();  // clean stop: producers first
 
     rig.controller.join();  // ends by itself once the queue is closed and empty
@@ -335,4 +364,22 @@ TEST(AlarmControllerThread, IdleTickKeepsHeartbeatFresh) {
     EXPECT_TRUE(eventually([&] { return rig.controller.lastHeartbeat() >= started + 900ms; },
                            2500ms));
     EXPECT_FALSE(rig.controller.failed());
+}
+
+// C11 --------------------------------------------------------------------------
+TEST(AlarmControllerThread, RefusedSavePinIsReportedAsFailure) {
+    Rig rig{IntrusionState::DISARMED, 1};
+    rig.controller.start();
+    ASSERT_TRUE(eventually([&] { return rig.comm.highWater() == 1; }));  // boot status fills it
+
+    ASSERT_TRUE(rig.events.tryPush(changePin("1234", "5678")));
+    ASSERT_TRUE(eventually([&] { return rig.comm.rejected() >= 1; }));  // SavePin refused
+
+    ASSERT_TRUE(isStatus(rig.comm.tryPop(), ArmedStatus::DISARMED));  // make room
+    // Had the pending PIN stayed (no EVT_PIN_SAVE_FAILED), this would be BUSY and send nothing.
+    ASSERT_TRUE(rig.events.tryPush(changePin("1234", "8765")));
+    const std::optional<CommCommand> c = rig.popComm();
+    ASSERT_TRUE(c);
+    ASSERT_TRUE(std::holds_alternative<SavePin>(*c));
+    EXPECT_TRUE(PinHasher::verify(digits("8765"), std::get<SavePin>(*c).hash));
 }

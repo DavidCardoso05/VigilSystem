@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Document | `docs/presentation/DESIGN_DECK_CHANGES.md` |
-| Version | **1.5** — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
+| Version | **1.6** — 2026-12-10: §3.9 added (DEC-023: PIN checking; new slides 37, 39 and 48). v1.5 — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
 | Baseline | Design deck, **88 slides, 8 Nov 2026** ("old" numbers below refer to it) |
 | Result | **71 slides**, no annex |
-| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.10 (DEC-001…DEC-022); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
+| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.11 (DEC-001…DEC-023); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
 | Replaces | Draft 0.9 of this plan and the Portuguese change list `claude/VigilSystem – Presentation Changes (DEC-001 to DEC-006).md` |
 
 **Nothing in the deck has been changed yet.** Claude edits slides only when David authorizes it, and only the slides he authorizes (§3.4).
@@ -128,6 +128,10 @@ The Pi and the broker are ready for several homes (per-home `home_id`, users and
 ### 3.8 Fire FSM (DEC-022)
 
 The fire rules do not change; two texts do. The MQ-2 baseline is "no smoke": smoke already present when the warm-up ends is reported after the normal 5 reads, so a reboot during a fire still raises the alarm. Slides affected: new 13 (MQ-2 table, §6.1: one new row) and AT-10 (§6.7, acceptance table: second stimulus). The IR rows keep "first reading is the baseline". The fire FSM slide (new 44) and the fire flowchart text need no change.
+
+### 3.9 PIN checking (DEC-023)
+
+The PIN rules do not change; three slides show more detail. New 39 (class diagram, detail): the `core` package gains `PinDigits` (the digits of one attempt, self-wiping) and `PinHash`. New 37 (package diagram): `libcrypto` (OpenSSL) is an external library used by `logic` (`PinHasher`), next to libgpiod and i2c-dev. New 48 (PIN validation flowchart): when it is edited, check that the boxes follow the §E.4 order (fire → already disarmed → lockout → hash), that a length outside 4–6 counts as wrong without a hash, and that a new PIN is used only after it was stored.
 
 ---
 

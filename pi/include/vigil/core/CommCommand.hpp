@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <variant>
 
+#include "vigil/core/PinHash.hpp"
+
 namespace vigil {
 
 //EVET_LOG.event_type
@@ -67,8 +69,22 @@ inline bool operator==(const PublishStatus& a, const PublishStatus& b) {
     return a.armed == b.armed && a.fire == b.fire && a.power == b.power;
 }
 
-// Later slices add: Reply, SavePin, EnterSafeState.
-using CommCommand = std::variant<RecordEvent, PublishStatus>;
+// Store this hash as the new PIN (PinStore, in CommThread). CommThread answers with
+// EVT_PIN_SAVED or EVT_PIN_SAVE_FAILED; AlarmLogic changes the PIN in RAM only after
+// EVT_PIN_SAVED (§E.4).
+struct SavePin {
+    PinHash hash;
+};
+
+// For the tests (std::variant needs == on every alternative). Not constant time:
+// never use it to check a PIN — that is PinHasher::verify().
+inline bool operator==(const SavePin& a, const SavePin& b) {
+    return a.hash.iterations == b.hash.iterations && a.hash.salt == b.hash.salt &&
+           a.hash.key == b.hash.key;
+}
+
+// Later slices add: Reply, EnterSafeState.
+using CommCommand = std::variant<RecordEvent, PublishStatus, SavePin>;
 
 
 }  // namespace vigil
