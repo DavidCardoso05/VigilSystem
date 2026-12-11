@@ -21,10 +21,14 @@ InputEdge DebouncedInput::sample(Time now) {
     const bool reading = (line_.read() == config_.activeLevel);
 
     if (!baselined_) {
+    baselined_ = true;
+    pending_ = 0;
+    if (!config_.baselineInactive) {
         active_ = reading;
-        baselined_ = true;
-        pending_ = 0;
         return InputEdge::NONE;
+    }
+        // Baseline is "inactive": this first reading is judged like any other.
+        active_ = false;
     }
 
     if (reading == active_) {

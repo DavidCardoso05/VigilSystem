@@ -22,6 +22,7 @@ struct DebouncedInputConfig {
     unsigned confirmSamples = 2;           // consecutive reads needed (0 is treated as 1)
     Level activeLevel = Level::LOW;        // level that means "active"
     Duration warmup{0};                    // from the first sample() call
+    bool baselineInactive = false;
 };
 
 enum class InputEdge : std::uint8_t { NONE, ACTIVATED, DEACTIVATED };
