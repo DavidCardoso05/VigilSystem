@@ -44,6 +44,7 @@ add_library(vigil_core STATIC
   src/outputs/AlarmOutputs.cpp
   src/threads/AlarmControllerThread.cpp
   src/threads/PeriodicThread.cpp
+  src/threads/SafetySensorsThread.cpp
   src/threads/WorkerThread.cpp)
 target_include_directories(vigil_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(vigil_core PRIVATE -Wall -Wextra -Wpedantic)
