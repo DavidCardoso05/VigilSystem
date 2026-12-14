@@ -34,6 +34,8 @@ void LocalInputThread::scanKeypad(Time now) {
     if (!key) {
         return;
     }
+    // Every confirmed key asks for a key beep; a refused push only loses that beep.
+    events_.tryPush(Event{EventType::EVT_KEY_PRESSED, EventSource::LOCAL, now});
     // BUFFER_FULL: the extra digit is ignored; at '#' AlarmLogic counts the PIN as wrong.
     if (entry_.press(*key, now) != KeyEffect::SUBMITTED) {
         return;
