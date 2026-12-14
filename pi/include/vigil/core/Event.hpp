@@ -23,7 +23,9 @@ enum class EventType : std::uint8_t {
     EVT_PIN_SAVED,       // CommThread stored the new hash (reply to SavePin)
     EVT_PIN_SAVE_FAILED, // the new hash was not stored (or SavePin did not fit the queue)
     EVT_SMOKE_DETECTED,  // MQ-2 confirmed active (5 reads)
-    EVT_SMOKE_CLEARED    // MQ-2 confirmed inactive again
+    EVT_SMOKE_CLEARED,    // MQ-2 confirmed inactive again
+    EVT_KEY_PRESSED      // keypad: any key confirmed (LocalInputThread); answered with a key beep
+
 };
 
 enum class EventSource : std::uint8_t {

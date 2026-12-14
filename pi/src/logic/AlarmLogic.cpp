@@ -182,6 +182,11 @@ Event AlarmLogic::checkPin(const Event& ev, Time now, FsmActions& out,
 
         default:
             return ev;  // not a PIN event: the FSMs see it unchanged
+
+        case EventType::EVT_KEY_PRESSED:
+            // Every confirmed key beeps (AT-23); the digits stay in PinEntry until '#'.
+            out.feedback = Feedback::KEY_BEEP;
+            return tick;
     }
 }
 

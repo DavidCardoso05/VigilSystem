@@ -1,19 +1,25 @@
 #include "vigil/devices/PinEntry.hpp"
 
-#include <algorithm>
+#include <string.h>  // explicit_bzero (glibc >= 2.25)
 
 namespace vigil {
 
-PinEntry::PinEntry(PinEntryConfig config) : config_(config) {}
+PinEntry::PinEntry(PinEntryConfig config) : config_(config) {
+    if (config_.maxDigits > PinDigits::kMax) {
+        config_.maxDigits = PinDigits::kMax;
+    }
+}
 
-void PinEntry::wipe() {
-    // The digits are a secret: overwrite them before releasing the memory.
-    std::fill(digits_.begin(), digits_.end(), '\0');
-    digits_.clear();
+PinEntry::~PinEntry() { wipe(); }
+
+void PinEntry::wipe() noexcept {
+    // The digits are a secret: explicit_bzero is never optimised away.
+    explicit_bzero(digits_.data(), digits_.size());
+    count_ = 0;
 }
 
 bool PinEntry::expire(Time now) {
-    if (!digits_.empty() && now - lastKey_ >= config_.timeout) {
+    if (count_ != 0 && now - lastKey_ >= config_.timeout) {
         wipe();
         return true;
     }
@@ -30,21 +36,23 @@ KeyEffect PinEntry::press(char key, Time now) {
     }
     if (key == '#') {
         lastKey_ = now;
-        return digits_.empty() ? KeyEffect::IGNORED : KeyEffect::SUBMITTED;
+        return count_ == 0 ? KeyEffect::IGNORED : KeyEffect::SUBMITTED;
     }
-        if (key >= '0' && key <= '9') {
+    if (key >= '0' && key <= '9') {
         lastKey_ = now;
-        if (digits_.size() >= config_.maxDigits) {
+        if (count_ >= config_.maxDigits) {
             return KeyEffect::BUFFER_FULL;
         }
-        digits_.push_back(key);
+        digits_[count_] = key;
+        ++count_;
         return KeyEffect::DIGIT_ADDED;
     }
     return expired ? KeyEffect::CLEARED : KeyEffect::IGNORED;
 }
 
-std::string PinEntry::takePin() {
-    std::string pin = digits_;
+PinDigits PinEntry::takePin() {
+    PinDigits pin;
+    pin.assign(digits_.data(), count_);  // only '0'..'9' and at most kMax: always accepted
     wipe();
     return pin;
 }

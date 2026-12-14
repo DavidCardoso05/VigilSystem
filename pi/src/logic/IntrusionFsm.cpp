@@ -119,6 +119,7 @@ void IntrusionFsm::handle(const Event& ev, FsmActions& out, Time now, bool fireA
         case EventType::EVT_CHANGE_PIN:
         case EventType::EVT_PIN_SAVED:
         case EventType::EVT_PIN_SAVE_FAILED:
+        case EventType::EVT_KEY_PRESSED:
             return;  // PIN events are checked by AlarmLogic; only EVT_PIN_CORRECT reaches here
     }
 }
