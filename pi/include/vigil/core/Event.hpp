@@ -23,9 +23,12 @@ enum class EventType : std::uint8_t {
     EVT_PIN_SAVED,       // CommThread stored the new hash (reply to SavePin)
     EVT_PIN_SAVE_FAILED, // the new hash was not stored (or SavePin did not fit the queue)
     EVT_SMOKE_DETECTED,  // MQ-2 confirmed active (5 reads)
-    EVT_SMOKE_CLEARED,    // MQ-2 confirmed inactive again
-    EVT_KEY_PRESSED      // keypad: any key confirmed (LocalInputThread); answered with a key beep
-
+    EVT_SMOKE_CLEARED,   // MQ-2 confirmed inactive again
+    EVT_KEY_PRESSED  ,   // keypad: any key confirmed (LocalInputThread); answered with a key beep
+    EVT_MAINS_LOST,      // power (PowerMonitorThread): running on battery; millivolts, initial
+    EVT_MAINS_RESTORED,  // power: back on mains; millivolts, initial
+    EVT_LOW_BATTERY,     // power: <= 6.7 V for 3 samples, once per outage; millivolts
+    EVT_CRITICAL_BATTERY
 };
 
 enum class EventSource : std::uint8_t {
@@ -45,5 +48,8 @@ struct Event {
     Time timestamp{};
     PinDigits pin;     // only PIN events; wiped when moved out of the queue and when destroyed
     PinDigits newPin;  // only EVT_CHANGE_PIN
+    std::uint16_t millivolts = 0;  // only power events: battery voltage when the fact was confirmed
+    bool initial = false;          // only EVT_MAINS_LOST / EVT_MAINS_RESTORED: the first decision
+                                   // after start (which supply it started on): no alert
 };
 }  // namespace vigil
