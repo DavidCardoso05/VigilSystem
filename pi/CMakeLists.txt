@@ -27,9 +27,11 @@ endif()
 
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)   # PBKDF2 for PINs (DEC-023)
+find_package(SQLiteCpp REQUIRED)                        # SQLite C++ wrapper (storage only)
 
 # Application library: everything except main(). Sources listed explicitly.
 add_library(vigil_core STATIC
+  src/core/IsoTime.cpp
   src/core/PinDigits.cpp
   src/devices/DebouncedInput.cpp
   src/devices/KeypadScanner.cpp
@@ -42,6 +44,9 @@ add_library(vigil_core STATIC
   src/logic/PinGuard.cpp
   src/logic/PinHasher.cpp
   src/outputs/AlarmOutputs.cpp
+  src/storage/Database.cpp
+  src/storage/EventStore.cpp
+  src/storage/PinStore.cpp
   src/threads/AlarmControllerThread.cpp
   src/threads/LocalInputThread.cpp
   src/threads/PeriodicThread.cpp
@@ -52,6 +57,7 @@ target_include_directories(vigil_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
 target_compile_options(vigil_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(vigil_core PUBLIC Threads::Threads)  # core/BlockingQueue uses pthreads
 target_link_libraries(vigil_core PRIVATE OpenSSL::Crypto)   # logic/PinHasher only (PBKDF2)
+target_link_libraries(vigil_core PRIVATE SQLiteCpp)         # storage/*.cpp only; headers hide it
 
 add_executable(vigil src/main.cpp)
 target_compile_options(vigil PRIVATE -Wall -Wextra -Wpedantic)
