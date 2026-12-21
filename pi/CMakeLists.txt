@@ -28,6 +28,11 @@ endif()
 find_package(Threads REQUIRED)
 find_package(OpenSSL 3.0 REQUIRED COMPONENTS Crypto)   # PBKDF2 for PINs (DEC-023)
 find_package(SQLiteCpp REQUIRED)                        # SQLite C++ wrapper (storage only)
+# MQTT 5 + TLS (net/MqttLink only). 1.3 is required: the v5 option constructors MqttLink uses
+# do not exist in 1.2 (Ubuntu's package), whose defaults drop the DISCONNECT reason code.
+# Laptop: pi/tools/build-paho-host.sh, then -DCMAKE_PREFIX_PATH=$HOME/.local/paho-1.3.
+find_package(PahoMqttCpp 1.3 REQUIRED)
+find_package(nlohmann_json 3.11 REQUIRED)               # JSON (net/Protocol only)
 
 # Application library: everything except main(). Sources listed explicitly.
 add_library(vigil_core STATIC
@@ -43,11 +48,16 @@ add_library(vigil_core STATIC
   src/logic/OutputPolicy.cpp
   src/logic/PinGuard.cpp
   src/logic/PinHasher.cpp
+  src/net/MqttLink.cpp
+  src/net/OutboxPublisher.cpp
+  src/net/Protocol.cpp
+  src/net/ReconnectBackoff.cpp
   src/outputs/AlarmOutputs.cpp
   src/storage/Database.cpp
   src/storage/EventStore.cpp
   src/storage/PinStore.cpp
   src/threads/AlarmControllerThread.cpp
+  src/threads/CommThread.cpp
   src/threads/LocalInputThread.cpp
   src/threads/PeriodicThread.cpp
   src/threads/PowerMonitorThread.cpp
@@ -58,6 +68,8 @@ target_compile_options(vigil_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(vigil_core PUBLIC Threads::Threads)  # core/BlockingQueue uses pthreads
 target_link_libraries(vigil_core PRIVATE OpenSSL::Crypto)   # logic/PinHasher only (PBKDF2)
 target_link_libraries(vigil_core PRIVATE SQLiteCpp)         # storage/*.cpp only; headers hide it
+target_link_libraries(vigil_core PRIVATE PahoMqttCpp::paho-mqttpp3)     # net/MqttLink.cpp only
+target_link_libraries(vigil_core PRIVATE nlohmann_json::nlohmann_json)  # net/Protocol.cpp only
 
 add_executable(vigil src/main.cpp)
 target_compile_options(vigil PRIVATE -Wall -Wextra -Wpedantic)

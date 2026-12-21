@@ -16,7 +16,7 @@ Group 8 · David Cardoso (PG63873) · Ana Sofia Cunha (A107017) · MEEIC, Univer
 > | §8.3–§8.6 Driver UAPI, pattern tables, structure, tests | **Superseded** | Master §E.6 (DEC-002) |
 > | §9.1 Database files and settings, §9.4 PIN hash | **Mostly valid** | Master §E.5 |
 > | §9.2 Schema, §9.3 Statements, §9.5 Backup and recovery | **Superseded** | Master §E.5: 2 tables, `EVENT_LOG` with outbox columns `status`/`sent_at`, and `PIN_CONFIG`; no `PENDING_NOTIFICATION`; no backup or restore (DEC-001, DEC-006) |
-> | §10.1 Broker and ACL, §10.2 Connection parameters, §10.3 Topics, §10.9 Security notes | **Mostly valid** | Master §I.1–§I.3, §I.8. Exceptions: a planned stop closes the connection **without** DISCONNECT, so the broker publishes the Last Will at once (DEC-012, 12.1); topics are `vigil/<home_id>/…` and the users are per home, `vigil-device-<home_id>` / `vigil-app-<home_id>`, 12 rules per home + deny-all (DEC-015) |
+> | §10.1 Broker and ACL, §10.2 Connection parameters, §10.3 Topics, §10.9 Security notes | **Mostly valid** | Master §I.1–§I.3, §I.8. Exceptions: a planned stop sends DISCONNECT with reason 0x04, so the broker publishes the Last Will at once (DEC-025, 12); topics are `vigil/<home_id>/…` and the users are per home, `vigil-device-<home_id>` / `vigil-app-<home_id>`, 12 rules per home + deny-all (DEC-015) |
 > | §10.4–§10.8, §10.10–§10.11 Payloads, PUBACK, validation, ordering, sync, detection bounds, samples | **Superseded** | Master §I.4–§I.6: no `battery_pct`, no `get_events`, no Wi-Fi loss ≤ 2 s |
 > | §11 Configuration files and secrets | **Mostly valid** | Master §E.8 for the parameter values; keys of removed features are not used. `vigil.conf` gains `home_id`; the Pi `client_id` and username are derived from it and are no longer keys of `broker.conf` (DEC-015) |
 > | §12 Buildroot and OS integration | **Mostly valid** | Exceptions in §12.2: IR line `gpio=16,20=ip,pn` (not `pu`); RGB line `gpio=4,19,26=op,dl` (not `dh`) — see `HARDWARE_CONTEXT.md` §13 |
@@ -28,6 +28,8 @@ Group 8 · David Cardoso (PG63873) · Ana Sofia Cunha (A107017) · MEEIC, Univer
 > Update 2026-11-14: every reference to `ALARM_SILENCED (INTRUSION)` is marked as removed (DEC-014, Master Context v1.2): stopping an intrusion alarm, at the keypad or from the app, logs only `DISARMED`.
 >
 > Update 2026-11-14: the Pi and the broker are ready for several homes and the app serves one home (DEC-015, Master Context v1.3). Where this guide writes `vigil/home1/…`, `vigil-device`, `vigil-app` or `client_id = vigil-device-home1`, read `vigil/<home_id>/…`, `vigil-device-<home_id>`, `vigil-app-<home_id>` and a `client_id` derived from `home_id` (`home1` in the implementation).
+>
+> Update 2026-12-21: the Pi side of MQTT is implemented (DEC-025, Master Context v1.13); where this guide describes `NetworkMQTTThread`, callbacks, the reconnection rule or the command validation, use Master §E.1, §E.8 and §I.5–§I.6. §12.6: the laptop builds Paho 1.3 with `pi/tools/build-paho-host.sh` and configures with `-DCMAKE_PREFIX_PATH=$HOME/.local/paho-1.3`; the password files of the local broker are `secrets/local-vigil-device-home1.pass` and `secrets/local-vigil-app-home1.pass`.
 >
 > Note: a second copy of this guide (Claude Project, 4 Nov) differs from this one in the RGB lines of §4.3 and §12.2; it is archived in `docs/archive/`. Neither copy's RGB text is current — use `HARDWARE_CONTEXT.md` v2.
 

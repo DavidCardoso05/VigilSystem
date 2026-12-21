@@ -7,7 +7,9 @@ Two brokers with **the same users, the same ACL and the same port (8883, TLS)**:
 | **EMQX Serverless** | The real system and the final demo | By hand in the web console (Part A, ~20 min) |
 | **Local Mosquitto** | Development and every "broker lost" test | **One script** (Part B, ~1 min) |
 
-Both are checked by the same script, `cloud/test-broker.sh`: 13 checks covering TLS, passwords, ACL, retained status, commands and Last Will.
+Both are checked by the same script, `cloud/test-broker.sh`: 13 checks covering TLS, passwords, ACL, retained status, commands and Last Will, plus 3 home-isolation checks (AT-16) when the env file has a second home's users (the local broker always has them).
+
+Users, per home (DEC-015): `vigil-device-<home_id>` (the Pi) and `vigil-app-<home_id>` (every phone of that home). The implemented home is `home1`.
 
 All commands are run from the project root (`~/VigilSystem`). Do Part B first: it's quick and it creates `wrong-ca.crt`, which the EMQX test also uses.
 
@@ -18,7 +20,7 @@ All commands are run from the project root (`~/VigilSystem`). Do Part B first: i
 ```bash
 cloud/mosquitto/setup.sh
 ```
-Creates the test certificates, random passwords for both users (in `secrets/local-*.pass`), the password file and `secrets/local.env`. It's safe to run again: it keeps existing certificates and passwords.
+Creates the test certificates, random passwords for the four test users (`vigil-device-home1`, `vigil-app-home1`, and the `home2` pair used only for the isolation test) in `secrets/local-<user>.pass`, the password file and `secrets/local.env`. It's safe to run again: it keeps existing certificates and passwords.
 
 If the Pi will connect to this laptop, the certificate must include the IP the Pi uses. Your current IPs are added automatically. To add another IP or name, recreate the certificates:
 ```bash
@@ -34,9 +36,15 @@ In a second terminal:
 ```bash
 cloud/test-broker.sh secrets/local.env
 ```
-Expected result: `13 passed, 0 failed` (takes about 30 s).
+Expected result: `16 passed, 0 failed` (takes about 40 s).
 
 **Broker-lost test later:** press **Ctrl+C** in the broker terminal. That simulates the broker going down while Wi-Fi stays up.
+
+**L2 tests of the Pi code** (`pi/tests/l2`, label `l2`), with the broker running:
+```bash
+set -a; source secrets/local.env; set +a; ctest --test-dir pi/build -L l2 --output-on-failure
+```
+They read the passwords from the files named in `local.env` (`VIGIL_L2_*_PASS_FILE`); without these variables they are skipped.
 
 ---
 
@@ -67,24 +75,24 @@ On the deployment's **Overview** page:
 ### A3. Users (Access Control → Authentication)
 Generate two strong passwords. Each command prints the password and saves it:
 ```bash
-openssl rand -base64 24 | tr -d '\n' | tee secrets/vigil-device.pass; echo
+openssl rand -base64 24 | tr -d '\n' | tee secrets/vigil-device-home1.pass; echo
 ```
 ```bash
-openssl rand -base64 24 | tr -d '\n' | tee secrets/vigil-app.pass; echo
+openssl rand -base64 24 | tr -d '\n' | tee secrets/vigil-app-home1.pass; echo
 ```
 ```bash
 chmod 600 secrets/*.pass
 ```
 In the console, **+ Add** two users and paste each password:
-- Username `vigil-device`, password from `secrets/vigil-device.pass`
-- Username `vigil-app`, password from `secrets/vigil-app.pass`
+- Username `vigil-device-home1`, password from `secrets/vigil-device-home1.pass`
+- Username `vigil-app-home1`, password from `secrets/vigil-app-home1.pass`
 
 These are separate from the local Mosquitto passwords, on purpose.
 
 ### A4. Topic rules (Access Control → Authorization)
 Add the **13 rules** from [`emqx/acl-rules.md`](emqx/acl-rules.md):
-- 6 rules for username `vigil-device`
-- 6 rules for username `vigil-app`
+- 6 rules for username `vigil-device-home1`
+- 6 rules for username `vigil-app-home1`
 - **last: All users, topic `#`, Publish & Subscribe, Deny**
 
 Don't skip the deny-all rule. Serverless allows anything not matched, and the test script will flag it if it's missing.

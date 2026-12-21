@@ -24,11 +24,13 @@ enum class EventType : std::uint8_t {
     EVT_PIN_SAVE_FAILED, // the new hash was not stored (or SavePin did not fit the queue)
     EVT_SMOKE_DETECTED,  // MQ-2 confirmed active (5 reads)
     EVT_SMOKE_CLEARED,   // MQ-2 confirmed inactive again
-    EVT_KEY_PRESSED  ,   // keypad: any key confirmed (LocalInputThread); answered with a key beep
+    EVT_KEY_PRESSED,     // keypad: any key confirmed (LocalInputThread); answered with a key beep
     EVT_MAINS_LOST,      // power (PowerMonitorThread): running on battery; millivolts, initial
     EVT_MAINS_RESTORED,  // power: back on mains; millivolts, initial
     EVT_LOW_BATTERY,     // power: <= 6.7 V for 3 samples, once per outage; millivolts
-    EVT_CRITICAL_BATTERY
+    EVT_CRITICAL_BATTERY,
+    EVT_NET_CONNECTED,   // CommThread: the broker accepted us and the command topic is subscribed
+    EVT_NET_LOST         // CommThread: connection lost or not yet established
 };
 
 enum class EventSource : std::uint8_t {
@@ -45,6 +47,10 @@ struct Event {
 
     EventType type = EventType::EVT_TICK; //type omission value is the evt_tick
     EventSource source = EventSource::NONE;
+    // Only remote commands (EVT_REMOTE_ARM, EVT_REMOTE_DISARM, EVT_CHANGE_PIN): CommThread's
+    // number for the app's request_id, echoed back in the Reply. 0 = no request (local events).
+    // Placed here it fills the padding before `timestamp`, so Event stays 40 bytes.
+    std::uint32_t requestRef = 0;
     Time timestamp{};
     PinDigits pin;     // only PIN events; wiped when moved out of the queue and when destroyed
     PinDigits newPin;  // only EVT_CHANGE_PIN

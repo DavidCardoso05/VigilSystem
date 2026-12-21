@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Document | `docs/presentation/DESIGN_DECK_CHANGES.md` |
-| Version | **1.6** — 2026-12-10: §3.9 added (DEC-023: PIN checking; new slides 37, 39 and 48). v1.5 — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
+| Version | **1.8** — 2026-12-21: §3.11 added (DEC-025: MQTT on the Pi; slides 24, 30–33, 35, 37–41, 52, 53, 58, 61, 69; §3.1 and §8 updated). v1.7 — 2026-12-21: §3.10 added (DEC-024: storage; new slides 19, 20, 37 and 40). v1.6 — 2026-12-10: §3.9 added (DEC-023: PIN checking; new slides 37, 39 and 48). v1.5 — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
 | Baseline | Design deck, **88 slides, 8 Nov 2026** ("old" numbers below refer to it) |
 | Result | **71 slides**, no annex |
-| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.11 (DEC-001…DEC-023); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
+| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.13 (DEC-001…DEC-025); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
 | Replaces | Draft 0.9 of this plan and the Portuguese change list `claude/VigilSystem – Presentation Changes (DEC-001 to DEC-006).md` |
 
 **Nothing in the deck has been changed yet.** Claude edits slides only when David authorizes it, and only the slides he authorizes (§3.4).
@@ -69,12 +69,12 @@ Consequences of P4-2 (no annex) on earlier decisions:
 | "shutdown", "power off" (critical battery) | "safe state" | DEC-005b |
 | `PENDING_NOTIFICATION`, "outbox row" | `EVENT_LOG.status` / `sent_at`, "event stays PENDING" | DEC-006 |
 | `get_events`, "App sync", "recovered by get_events" | remove | DEC-001 |
-| "auth errors every 5 min", "Retry every 5 min" | "backoff 1 s → 60 s for every failure; logged once per episode" | DEC-006 |
+| "auth errors every 5 min", "Retry every 5 min", "backoff 1 s → 60 s" | "exponential backoff up to 60 s with jitter, for every failure; logged once per episode" | DEC-006, DEC-025 |
 | `PWM_DRIVER` (FaultComponent) | `SPEAKER` | DEC-004 |
 | "Retry GPIO request every 10 s", "re-request the line every 10 s" | "FAULT once; component ignored until reboot" | DEC-004 |
 | RGB "fault blink", "blinking at 1 Hz" | remove | DEC-001 |
 | "Supervisor restarts it", "hung thread is restarted" | "watchdog resets the Pi; last ARMED/DISARMED state restored at boot" | DEC-001, DEC-004 |
-| "Device Offline (clean)" with reason, "DISCONNECT 0x00", "DISCONNECT 0x04" | "planned stop: the Pi closes the connection without DISCONNECT, so the broker publishes the Last Will at once" | DEC-005b, DEC-012 |
+| "Device Offline (clean)" with reason, "DISCONNECT 0x00", "closes the connection without DISCONNECT" | "planned stop: the Pi sends DISCONNECT with reason 0x04, so the broker publishes the Last Will at once" | DEC-005b, DEC-025 |
 | "starts DISARMED" | "restores the last ARMED/DISARMED state" | DEC-004 |
 | `pattern_id`, 8 patterns in the driver, "base / one-shot" | "step sequences (≤ 8 steps) supplied by user space" | DEC-002, DEC-012 |
 | "duplicates dropped by event_id" | "exact duplicates dropped; list in arrival order" | DEC-006 |
@@ -132,6 +132,14 @@ The fire rules do not change; two texts do. The MQ-2 baseline is "no smoke": smo
 ### 3.9 PIN checking (DEC-023)
 
 The PIN rules do not change; three slides show more detail. New 39 (class diagram, detail): the `core` package gains `PinDigits` (the digits of one attempt, self-wiping) and `PinHash`. New 37 (package diagram): `libcrypto` (OpenSSL) is an external library used by `logic` (`PinHasher`), next to libgpiod and i2c-dev. New 48 (PIN validation flowchart): when it is edited, check that the boxes follow the §E.4 order (fire → already disarmed → lockout → hash), that a length outside 4–6 counts as wrong without a hash, and that a new PIN is used only after it was stored.
+
+### 3.10 Storage (DEC-024)
+
+The tables and the outbox rule do not change; four slides show more detail. New 20 (Data Storage Specification): add "SQLite through the SQLiteCpp wrapper; one owner at a time (`CommThread` while running); no storage error stops the alarm (syslog only)" and "each event carries the time it was written". New 19 (Software COTS): SQLiteCpp next to SQLite (only if the slide gets captions). New 37 (package diagram): the dependency `storage → logic` (`PinHasher`, the text form of the PIN hash) and SQLiteCpp as an external library used by `storage`. New 40 (class diagram, detail 2, `storage`): `Database` (`quickCheck()`, `connection()`), `EventStore` (`append()`, `lastArmEvent()`, `pending()`, `markSent()`), `PinStore` (`load()`, `save()`) and the `StoredEvent` row type.
+
+### 3.11 MQTT on the Pi (DEC-025)
+
+The topics and payloads do not change. New 24 and 33: planned stop = DISCONNECT 0x04 (not "without DISCONNECT"). New 30 and 33: reconnection = exponential backoff up to 60 s with jitter, reset after a stable session; the failure reason is logged. New 31: after CONNACK **and** the SUBACK of `cmd`: online → status → pending events. New 32: the response carries the app's `request_id`; order response → log event → status. New 35: "C++ `CommThread` (`MqttLink`, Paho MQTT C++ 1.3, TLS)". New 37: `net` with `IMessageTransport`, `MqttLink`, `Protocol`, `OutboxPublisher`, `ReconnectBackoff`; external libraries Paho and nlohmann-json; dependency `net → storage` (`StoredEvent`). New 38–40: `CommThread` (`QueueThread<CommCommand>`) and the `net` classes; `Reply` in `core`. New 41: the CommQueue has one producer (the controller); `CommThread` asks the MQTT client. New 52 (Comm flowchart): see the §5 row. New 53: `main` closes the connection with DISCONNECT 0x04. New 58: Producer–Consumer row (§6.6). New 61: reconnect-backoff row (§6.9). New 69: broker row (§6.8).
 
 ---
 
@@ -245,13 +253,13 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 27 | Database ERD | 21 | **Redraw with 2 tables:** `EVENT_LOG` (`id`, `event_type`, `timestamp`, `details`, `status`, `sent_at`) and `PIN_CONFIG`; remove `PENDING_NOTIFICATION` and the 1 : 0..1 relation |
 | 28 | Cloud Architecture | 22 | No change from the decisions. **Check** whether it shows an "ONT" box and a "recommended UPS" (an older document asked for them; the Guide of 4 Nov declined them) and keep it consistent with the report |
 | 29 | Message Specification – Remote Commands | 23 | Remove the "Get Events" command and its reply |
-| 30 | Message Specification – System Status & Connections | 24 | Remove `battery_pct` and "only in 10 % steps"; remove "Device Offline (clean)" with `reason` and the path "WillDiscarded / Clean DISCONNECT 0x00"; add "Planned stop: the Pi closes the connection without DISCONNECT → the broker publishes the Last Will at once"; keep "Device Online" and the Last Will |
+| 30 | Message Specification – System Status & Connections | 24 | Remove `battery_pct` and "only in 10 % steps"; remove "Device Offline (clean)" with `reason` and the path "WillDiscarded / Clean DISCONNECT 0x00"; add "Planned stop: the Pi sends DISCONNECT 0x04 → the broker publishes the Last Will at once"; keep "Device Online" and the Last Will |
 | 31 | Real-Time Alerts (intrusion, fire, silenced, cleared) | 25 | PUBACK / no-PUBACK boxes: "row" → "event (stays PENDING in EVENT_LOG)". Fire Alarm Silenced note: remove "The intrusion version is a log event." (DEC-014) |
 | 32 | Real-Time Alerts (power) | 26 | **Power Lost:** `details` null. **Power Restored:** remove "or boot on mains after a SHUTDOWN"; `details` null. **Low Battery:** "on battery, ≤ 6.7 V for 3 samples"; `details` = voltage (e.g. "6.68 V"). **Shutdown:** "≤ 6.4 V for 3 samples → safe state (database closed, sync; keeps running until the HAT cuts power)"; `details` null; remove "Waits up to 5 s for PUBACK, then Device Offline (clean), DISCONNECT 0x00, power off" |
 | 33 | Real-Time Alerts (fault, lockout) | 27 | **FaultComponent:** IR1, IR2, MQ2, KEYPAD, SPEAKER, POWER_MONITOR, DATABASE (remove PWM_DRIVER). **Trigger:** "first failure of a hardware component this boot, or database recreated at boot". PIN Lockout unchanged |
 | 34–35 | Log Events | 28–29 | "No PUBACK: Not buffered; recovered by get_events" → "Event stays PENDING; resent after reconnection"; "PUBACK: Done" → "Mark event SENT". Remove the Alarm Silenced (INTRUSION) message and its outcome boxes (DEC-014); where an order is shown, one keypad PIN that stops both alarms logs DISARMED → ALARM_SILENCED (FIRE) |
-| 36 | Broker Connection | 30 | 0x86 / 0x87: "Retry every 5 min; log once" → "Retry with backoff (1 s → 60 s); log once per episode"; remove "auth errors every 5 min" from the note |
-| 37 | MQTT – Connection and Alerts | 31 | Outbox for every event; after CONNACK: online → status → pending events; remove any `get_events` reference |
+| 36 | Broker Connection | 30 | 0x86 / 0x87: "Retry every 5 min; log once" → "Retry with backoff (up to 60 s, with jitter); log the reason once per episode"; remove "auth errors every 5 min" from the note |
+| 37 | MQTT – Connection and Alerts | 31 | Outbox for every event, one at a time; after CONNACK and SUBACK: online → status → pending events; remove any `get_events` reference |
 | 38 | MQTT – Remote Command | 32 | The log event after the reply goes through the outbox |
 | 39 | MQTT – Connection Loss and Recovery | 33 | Remove "Wi-Fi loss ≤ 2 s (wpa_supplicant event)", keep "broker loss ≤ 60 s"; remove "(auth errors: every 5 min)"; "Resend PENDING alerts" → "Resend PENDING events"; step 18 "duplicates dropped by event_id" → "exact duplicates dropped; list in arrival order"; remove step 20 ("N alerts received") and the "App sync" block (steps 21–26) |
 | 40 | MQTT – Low Battery Shutdown | 34 | **Redesign as "Low Battery and Safe State":** ≤ 6.7 V → LOW_BATTERY (voltage); ≤ 6.4 V → SHUTDOWN logged (PENDING), published if connected, database closed + sync, system keeps running; HAT cuts power → broker publishes the Last Will ≈ 45 s later; mains returns → Pi boots, restores the last state, sends pending events; mains returns **before** the cut → controlled reboot. Remove steps 14–21 (offline with reason, DISCONNECT 0x00, power off, POWER_RESTORED at the next boot) |
@@ -261,7 +269,7 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 46 | Class Diagram – Overview | 38 | **Redraw** as the simplified diagram by package (≈ 14 classes: interfaces, real/simulated realisations, `WorkerThread` with `PeriodicThread` and `QueueThread<T>` (DEC-020), composition of `AlarmLogic`, dependency direction). Must show every name used in the SOLID map. SOLID note |
 | 44 | Class Diagram (1) | 39 | **Redraw** (detail): `threads`, `logic`, `core` |
 | 45 | Class Diagram (2) | 40 | **Redraw** (detail): `devices`, `hw`, `outputs`, `storage`, `net` |
-| 47 | Task overview | 41 | **Redraw:** 5 threads + `main`; EventQueue (all → controller) and CommQueue (controller + Paho → Comm); heartbeats → `main` → `/dev/watchdog`; remove the three command queues, "committed event" flows, the Supervisor box and "4 timerfds". SOLID note |
+| 47 | Task overview | 41 | **Redraw:** 5 threads + `main`; EventQueue (all → controller) and CommQueue (controller → Comm; `CommThread` asks the MQTT client); heartbeats → `main` → `/dev/watchdog`; remove the three command queues, "committed event" flows, the Supervisor box and "4 timerfds". SOLID note |
 | 48 | Task priority | 42 | FIFO 80: SafetySensorsThread, AlarmControllerThread. FIFO 50: LocalInputThread, PowerMonitorThread. SCHED_OTHER: CommThread, `main`. Remove the FIFO 70 band. Legend "higher priority ↑" and one line per band (§6.3) |
 | 49 | Intrusion FSM | 43 | Initial transition: "[last state ARMED] → ARMED / [else] → DISARMED (no event logged)". Motion wording per DEC-010. If the INTRUSION_ALARM → DISARMED transition lists ALARM_SILENCED (INTRUSION), remove it (DEC-014) |
 | 50 | Fire FSM | 44 | The "[smoke present]" guard uses the state kept from `SMOKE_DETECTED` / `SMOKE_CLEARED` |
@@ -274,8 +282,8 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 58 | Flowchart – OutputThread | — | **Remove** |
 | 60 | Flowchart – LocalInputThread | 50 | `KeypadScanner` + `PinEntry` + `DebouncedInput` (button); line failure → FAULT(KEYPAD); heartbeat checked by `main` |
 | 61 | Flowchart – PowerMonitorThread | 51 | `PowerSupplyMonitor`; 3-sample rules (mains lost/back, ≤ 6.7 V once per outage, ≤ 6.4 V critical); no battery-level events; consecutive I²C failures → FAULT(POWER_MONITOR); silent initial state |
-| 62 + 63 | Flowchart – StorageThread; NetworkMQTTThread | 52 | **Merge into `CommThread`:** read the CommQueue (timeout) → LogEvent → `EventStore.append` (PENDING) → `OutboxPublisher` publishes pending events in `id` order, ≤ 5/s → SENT on PUBACK; `MqttLink`: connect, backoff 1 → 60 s; on CONNACK: online → status → pending; incoming `cmd` → `Protocol.parse` → EventQueue; SavePin → `PinStore` → result event; EnterSafeState → close the database; write failure → syslog; SIGTERM → close the connection **without** DISCONNECT. SOLID note |
-| 64 | Flowchart – SupervisorThread | 53 | **Replace by the `main` loop:** every 1 s `HealthMonitor` checks the heartbeats (1 / 1 / 3 / 3 / 10 s) → all fresh? feed the watchdog : stop feeding (reset in 15 s); mains back in SAFE_STATE → `sync` + reboot; SIGTERM → stop threads, outputs off, close the database, watchdog magic close, close the connection without DISCONNECT |
+| 62 + 63 | Flowchart – StorageThread; NetworkMQTTThread | 52 | **Merge into `CommThread`** (wakes on the CommQueue, at most every 100 ms): 1. link: session lost? → backoff; attempt finished? OK → online → status → outbox from the oldest PENDING; failed → backoff, log the reason once; due? → start an attempt. 2. CommQueue item: RecordEvent → `EventStore.append` (PENDING); PublishStatus → keep (with its time), publish if connected; SavePin → `PinStore` → answer; Reply → `request_id` from the ring → publish the response; EnterSafeState → close the database. 3. up to 8 commands: `Protocol` validates → Event with a request number → EventQueue (refused: drop + log). 4. outbox: one event in flight, ≤ 5/s, SENT on PUBACK. 5. push network state / PIN answer, retried until accepted. Write failure → syslog. SIGTERM: `main` closes the connection with DISCONNECT 0x04. SOLID note |
+| 64 | Flowchart – SupervisorThread | 53 | **Replace by the `main` loop:** every 1 s `HealthMonitor` checks the heartbeats (1 / 1 / 3 / 3 / 10 s) → all fresh? feed the watchdog : stop feeding (reset in 15 s); mains back in SAFE_STATE → `sync` + reboot; SIGTERM → stop threads, outputs off, close the database, watchdog magic close, close the connection with DISCONNECT 0x04 |
 | 65 | Linux Device Driver | 54 | **UAPI:** replace the `pattern_id` table with a sequence command (channel, repeat, step count ≤ 8, steps {frequency_hz, duty, duration_ms}); "a sequence with 0 steps stops the channel (output LOW)". "Tone and blink patterns stepped in the kernel" → "Sequences supplied by user space, stepped by hrtimers". Remove "Repeating patterns become the channel's base; one-shots play over it…". "OutputThread is the only client" → "AlarmOutputs (in AlarmControllerThread) is the only client". Keep duty ≤ 50 %, output LOW when stopped, fail-loud `release()`, error codes (EINVAL includes invalid sequences). SOLID note |
 | 66 | Linux Device Driver – Architecture | 55 | **Redraw:** `AlarmControllerThread` → `AlarmOutputs` → `PwmDevice.write(sequence)`; kernel: char device (open / write / release, mutex) → per-channel sequence player (hrtimer) → PWM consumer API → `pwm-bcm2835` → GPIO18 / GPIO13. Remove the pattern tables and the base/one-shot logic |
 | 67 | Linux Device Driver – Flowchart | 56 | **Redraw:** `write()` (size, copy, validate → lock → cancel timer → 0 steps? stop, output LOW : apply step 0 → start timer if more steps) and the hrtimer callback (next step; at the end repeat from the start or stop with the output LOW) |
@@ -489,7 +497,7 @@ Footer: "Offline, steps 4–5 wait in EVENT_LOG as PENDING and are sent in order
 
 | Pattern | Where | Problem it solves |
 |---|---|---|
-| Producer–Consumer | Input/sensor/power threads → EventQueue → controller; controller + Paho callbacks → CommQueue → `CommThread` | Many asynchronous sources, one deterministic decision maker; the controller never blocks on disk or network |
+| Producer–Consumer | Input/sensor/power threads → EventQueue → controller; controller → CommQueue → `CommThread` (which asks the MQTT client) | Many asynchronous sources, one deterministic decision maker; the controller never blocks on disk or network |
 | Monitor Object | `BlockingQueue<T>` (PI mutex + monotonic condition variable) | Thread-safe hand-over without priority inversion; wait until the next deadline |
 | Template Method | `WorkerThread`, with `PeriodicThread` and `QueueThread<T>`: wait → step() → heartbeat; one error policy | Same life cycle, heartbeat and error handling for the 5 threads; the bounded wait and the stop on a closed queue written once |
 | Pure FSM logic | `AlarmLogic` + `IntrusionFsm`, `FireFsm`, `PowerFsm`, `PinGuard` | Behaviour unit-tested on a laptop |
@@ -561,7 +569,7 @@ SOLID note (§3.3).
 | INA219 | FAULT(POWER_MONITOR) once | Everything except mains-failure detection, low battery and safe state |
 | Database at boot | New database, default PIN, FAULT(DATABASE), DISARMED | Everything |
 | Database while running | syslog only | Local alarm and the PIN in memory |
-| Broker / Wi-Fi | Not a fault: reconnect with backoff 1 s → 60 s; events stay PENDING; RGB shows the loss | All local functions |
+| Broker / Wi-Fi | Not a fault: reconnect with backoff up to 60 s (with jitter); events stay PENDING; RGB shows the loss | All local functions |
 | Unexpected error / hung thread | Heartbeat missed → watchdog resets the Pi → last ARMED/DISARMED state restored | — |
 
 ### 6.9 New 61 — "Timing Parameters"
@@ -577,9 +585,9 @@ SOLID note (§3.3).
 | Low battery / safe state | ≤ 6.7 V / ≤ 6.4 V (3 samples, on battery) |
 | Heartbeat timeouts / watchdog | 1–10 s per thread / 15 s |
 | MQTT keep-alive (Pi / app) | 30 s / 60 s |
-| Last Will published by the broker | ≈ 45 s after the Pi goes silent; at once on a planned stop |
+| Last Will published by the broker | ≈ 45 s after the Pi goes silent; at once on a planned stop (DISCONNECT 0x04) |
 | Broker-loss detection (RGB) | ≤ 60 s |
-| Reconnect backoff | 1 s → 60 s, every failure |
+| Reconnect backoff | up to 60 s with jitter, every failure |
 | Command Message Expiry / app timeout | 30 s / 32 s |
 | Outbox pacing | ≤ 5 messages/s |
 
@@ -624,7 +632,7 @@ Unchanged: system overview (4), hardware architecture (5), cloud architecture (2
 
 ## 8. Checklist before presenting
 
-- [ ] Search the deck for: battery %, battery_pct, get_events, sync, N alerts, netlink, ≤ 2 s, Supervisor, restart, blink, power off, laboratory, oscilloscope, PIR, buzzer, PENDING_NOTIFICATION, timerfd, epoll, OutputThread, StorageThread, NetworkMQTTThread, IRSensorsThread, MQ2SensorThread, DISCONNECT, "every 5 min", "Intrusion alarm silenced", ALARM_SILENCED (INTRUSION), "Analysis" (no divergence notes). None may remain.
+- [ ] Search the deck for: battery %, battery_pct, get_events, sync, N alerts, netlink, ≤ 2 s, Supervisor, restart, blink, power off, laboratory, oscilloscope, PIR, buzzer, PENDING_NOTIFICATION, timerfd, epoll, OutputThread, StorageThread, NetworkMQTTThread, IRSensorsThread, MQ2SensorThread, "DISCONNECT 0x00", "without DISCONNECT", "every 5 min", "Intrusion alarm silenced", ALARM_SILENCED (INTRUSION), "Analysis" (no divergence notes). None may remain.
 - [ ] Every thread, class, event and topic name matches Master Context §E and §I.
 - [ ] The six SOLID notes (§3.3) are on the right slides and each matches a line of the SOLID map.
 - [ ] Every diagram is readable at slide size and has its draw.io source in `docs/diagrams/`.

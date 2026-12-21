@@ -19,11 +19,17 @@
 // FSMs, as EVT_PIN_CORRECT. An EVT_PIN_CORRECT arriving from outside is ignored.
 // A new PIN is used only after CommThread confirms it was stored (EVT_PIN_SAVED).
 //
-// Current scope: intrusion, fire and PIN. Power is always mains and the network state is
-// never changed yet; power rules and the replies to the app join later.
+// Replies: a remote command carries requestRef != 0 and gets exactly one Reply, the first
+// command of AlarmActions, so the app sees the response, then the log events, then the status.
+// The success of a change_pin is answered later, when EVT_PIN_SAVED arrives (pendingRef_).
+// Network: EVT_NET_CONNECTED / EVT_NET_LOST only set the RGB colour; no rule depends on them.
+//
+// Current scope: intrusion, fire, PIN, replies and network state. Power is always mains
+// until the power rules join.
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 
@@ -88,9 +94,13 @@ public:
 private:
     // Checks a PIN event and returns the event the FSMs must see: the verified
     // EVT_PIN_CORRECT, a tick when the PIN event ends here, or ev itself if it is not a PIN
-    // event. Records and feedback go to `out`; a new hash to store goes to `save`.
-    Event checkPin(const Event& ev, Time now, FsmActions& out, std::optional<SavePin>& save);
+    // event. Records and feedback go to `out`; a new hash to store goes to `save`; the answer
+    // to a remote command goes to `reply`.
+    Event checkPin(const Event& ev, Time now, FsmActions& out, std::optional<SavePin>& save,
+                   std::optional<Reply>& reply);
     bool verified(const PinDigits& pin) const;     // valid length and matching hash
+    ReplyResult remoteArmResult() const;           // §E.4 order, read before the FSM step
+    Reply replyTo(std::uint32_t ref, ReplyResult result, Time now) const;
 
     PublishStatus snapshot() const;                // state as the app sees it
     OutputInputs outputInputs(Feedback fb) const;  // what OutputPolicy needs
@@ -100,6 +110,7 @@ private:
     PinGuard guard_;
     PinHash pinHash_;                                // the PIN in use
     std::optional<PinHash> pendingHash_;             // new PIN waiting for EVT_PIN_SAVED
+    std::uint32_t pendingRef_ = 0;                   // request of that change_pin (0: none)
     OutputPolicy policy_;
     NetworkState network_ = NetworkState::NET_LOST;  // lost until the broker accepts us
     std::optional<PublishStatus> lastStatus_;        // empty: nothing published yet

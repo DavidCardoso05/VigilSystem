@@ -125,6 +125,8 @@ void IntrusionFsm::handle(const Event& ev, FsmActions& out, Time now, bool fireA
         case EventType::EVT_MAINS_RESTORED:
         case EventType::EVT_LOW_BATTERY:
         case EventType::EVT_CRITICAL_BATTERY:
+        case EventType::EVT_NET_CONNECTED:  // network state: a field of AlarmLogic (RGB only)
+        case EventType::EVT_NET_LOST:
             return;
     }
 }

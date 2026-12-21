@@ -84,8 +84,28 @@ inline bool operator==(const SavePin& a, const SavePin& b) {
            a.hash.key == b.hash.key;
 }
 
-// Later slices add: Reply, EnterSafeState.
-using CommCommand = std::variant<RecordEvent, PublishStatus, SavePin>;
+// Result of a remote command, as the app sees it. Protocol writes the text of the response.
+enum class ReplyResult : std::uint8_t {
+    OK, ALREADY_ARMED, ALREADY_DISARMED, REJECTED_FIRE_ACTIVE,
+    LOCKED_OUT, INVALID_PIN, INVALID_NEW_PIN, SAVE_FAILED,
+    SAVE_BUSY    // a save is already pending: sent as result "SAVE_FAILED", detail "BUSY"
+};
+
+// Answer to one remote command. requestRef is the number CommThread put in the Event; CommThread
+// turns it back into the app's request_id. AlarmLogic sends a Reply only when requestRef != 0.
+struct Reply {
+    std::uint32_t requestRef = 0;
+    ReplyResult result = ReplyResult::OK;
+    std::uint8_t minutesLeft = 0;   // only LOCKED_OUT: remaining lockout minutes, rounded up
+};
+
+inline bool operator==(const Reply& a, const Reply& b) {
+    return a.requestRef == b.requestRef && a.result == b.result &&
+           a.minutesLeft == b.minutesLeft;
+}
+
+// A later slice adds EnterSafeState.
+using CommCommand = std::variant<RecordEvent, PublishStatus, SavePin, Reply>;
 
 
 }  // namespace vigil

@@ -60,9 +60,23 @@ AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
     guard_.onTick(now);
     const FsmActions fireDeadline = fire_.onEvent(Event{EventType::EVT_TICK, EventSource::NONE, now}, now);
 
+    // The network state only colours the RGB LED; the FSMs ignore these events.
+    if (ev.type == EventType::EVT_NET_CONNECTED) {
+        network_ = NetworkState::NET_CONNECTED;
+    } else if (ev.type == EventType::EVT_NET_LOST) {
+        network_ = NetworkState::NET_LOST;
+    }
+
+    // A remote arm is answered from the state before the FSM step (OK vs ALREADY_ARMED);
+    // the FSM applies the same fire guard, so the answer and the transition agree.
+    std::optional<Reply> reply;
+    if (ev.type == EventType::EVT_REMOTE_ARM && ev.requestRef != 0) {
+        reply = replyTo(ev.requestRef, remoteArmResult(), now);
+    }
+
     FsmActions pin;
     std::optional<SavePin> save;
-    const Event fsmEvent = checkPin(ev, now, pin, save);
+    const Event fsmEvent = checkPin(ev, now, pin, save, reply);
 
     // Fire first, and the intrusion side sees the fire state AFTER the fire step: if smoke
     // is detected at the instant the exit delay ends, the house is not armed.
@@ -71,6 +85,9 @@ AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
     const FsmActions intrusion = intrusion_.onEvent(fsmEvent, now, fireAlarmActive);
 
     AlarmActions out;
+    if (reply) {
+        out.add(*reply);        // response first, then the log events, then the status (§I.5)
+    }
     append(out, fireDeadline);  // causal order: what time did, the PIN check, fire, intrusion
     append(out, pin);
     append(out, fire);
@@ -114,9 +131,42 @@ bool AlarmLogic::verified(const PinDigits& pin) const {
     return PinHasher::verify(pin, pinHash_);
 }
 
+ReplyResult AlarmLogic::remoteArmResult() const {
+    if (fire_.state() == FireState::FIRE_ALARM) {
+        return ReplyResult::REJECTED_FIRE_ACTIVE;
+    }
+    switch (intrusion_.state()) {
+        case IntrusionState::ARMED:
+        case IntrusionState::ENTRY_DELAY:
+        case IntrusionState::INTRUSION_ALARM:
+            return ReplyResult::ALREADY_ARMED;
+        case IntrusionState::DISARMED:
+        case IntrusionState::EXIT_DELAY:  // arms at once and cancels the exit delay
+            return ReplyResult::OK;
+    }
+    return ReplyResult::OK;  // unreachable; keeps -Wreturn-type quiet
+}
+
+Reply AlarmLogic::replyTo(std::uint32_t ref, ReplyResult result, Time now) const {
+    Reply r{ref, result, 0};
+    const std::optional<Time> end = guard_.nextDeadline();
+    if (result == ReplyResult::LOCKED_OUT && end && *end > now) {
+        // "Try again in N min": rounded up, so the app never says 0 while still locked.
+        const auto minutes = std::chrono::ceil<std::chrono::minutes>(*end - now).count();
+        r.minutesLeft = static_cast<std::uint8_t>(minutes < 255 ? minutes : 255);
+    }
+    return r;
+}
+
 Event AlarmLogic::checkPin(const Event& ev, Time now, FsmActions& out,
-                           std::optional<SavePin>& save) {
+                           std::optional<SavePin>& save, std::optional<Reply>& reply) {
     const Event tick{EventType::EVT_TICK, EventSource::NONE, ev.timestamp};
+    // Only remote commands carry a request; keypad events and CommThread's answers do not.
+    const auto answer = [&](ReplyResult result) {
+        if (ev.requestRef != 0) {
+            reply = replyTo(ev.requestRef, result, now);
+        }
+    };
 
     switch (ev.type) {
         case EventType::EVT_PIN_CORRECT:
@@ -138,33 +188,50 @@ Event AlarmLogic::checkPin(const Event& ev, Time now, FsmActions& out,
 
         case EventType::EVT_REMOTE_DISARM:
             // §E.4 order: fire, already disarmed, lockout, PIN. The first three end here
-            // without a hash and without counting (the replies come in slice 6).
-            if (fire_.state() == FireState::FIRE_ALARM ||
-                intrusion_.state() == IntrusionState::DISARMED || guard_.lockedOut(now)) {
+            // without a hash and without counting.
+            if (fire_.state() == FireState::FIRE_ALARM) {
+                answer(ReplyResult::REJECTED_FIRE_ACTIVE);
+                return tick;
+            }
+            if (intrusion_.state() == IntrusionState::DISARMED) {
+                answer(ReplyResult::ALREADY_DISARMED);
+                return tick;
+            }
+            if (guard_.lockedOut(now)) {
+                answer(ReplyResult::LOCKED_OUT);
                 return tick;
             }
             if (verified(ev.pin)) {
                 guard_.onCorrect();
+                answer(ReplyResult::OK);
                 return Event{EventType::EVT_PIN_CORRECT, EventSource::REMOTE, ev.timestamp};
             }
             out = guard_.onWrong(EventSource::REMOTE, now);
+            answer(ReplyResult::INVALID_PIN);  // also the 5th: the lockout shows on the next try
             return tick;
 
         case EventType::EVT_CHANGE_PIN:
             // §E.4 order: lockout, current PIN, new PIN format, save already pending.
             if (guard_.lockedOut(now)) {
+                answer(ReplyResult::LOCKED_OUT);
                 return tick;
             }
             if (!verified(ev.pin)) {
                 out = guard_.onWrong(EventSource::REMOTE, now);
+                answer(ReplyResult::INVALID_PIN);
                 return tick;
             }
             guard_.onCorrect();
-            if (ev.newPin.size() < kPinMinDigits || ev.newPin.size() > kPinMaxDigits ||
-                pendingHash_) {
-                return tick;  // INVALID_NEW_PIN or BUSY (replies: slice 6)
+            if (ev.newPin.size() < kPinMinDigits || ev.newPin.size() > kPinMaxDigits) {
+                answer(ReplyResult::INVALID_NEW_PIN);
+                return tick;
+            }
+            if (pendingHash_) {
+                answer(ReplyResult::SAVE_BUSY);
+                return tick;
             }
             pendingHash_ = PinHasher::hash(ev.newPin);  // second hash; the digits stay here
+            pendingRef_ = ev.requestRef;                // answered when the save is confirmed
             save = SavePin{*pendingHash_};
             return tick;
 
@@ -172,12 +239,20 @@ Event AlarmLogic::checkPin(const Event& ev, Time now, FsmActions& out,
             if (pendingHash_) {  // the PIN in RAM changes only now (§E.4)
                 pinHash_ = *pendingHash_;
                 pendingHash_.reset();
+                if (pendingRef_ != 0) {
+                    reply = replyTo(pendingRef_, ReplyResult::OK, now);
+                }
+                pendingRef_ = 0;
                 out.add(RecordEvent{EventLogType::PIN_CHANGED});
             }
             return tick;
 
         case EventType::EVT_PIN_SAVE_FAILED:
+            if (pendingHash_ && pendingRef_ != 0) {
+                reply = replyTo(pendingRef_, ReplyResult::SAVE_FAILED, now);
+            }
             pendingHash_.reset();  // the old PIN stays in use
+            pendingRef_ = 0;
             return tick;
 
         default:

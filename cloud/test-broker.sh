@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks a VigilSystem broker (EMQX or the local Mosquitto) against the design:
-# TLS, authentication, ACL (least privilege), retained status, cmd with Message Expiry, Last Will.
+# TLS, authentication, ACL (least privilege), retained status, cmd with Message Expiry, Last Will,
+# and, when the env file has the HOME2_* users, that one home cannot reach another (AT-16).
 #
 #   cloud/test-broker.sh secrets/local.env     # local Mosquitto (start cloud/mosquitto/run.sh first)
 #   cloud/test-broker.sh secrets/emqx.env      # EMQX Serverless
@@ -54,7 +55,7 @@ if [[ -n ${WRONG_CAFILE:-} && -f ${WRONG_CAFILE:-} ]]; then
 fi
 
 echo "2. Retained status (device → app)"
-STATUS='{"armed_state":"DISARMED","fire_state":"NORMAL","power_source":"GRID","battery_pct":100,"timestamp":"TEST"}'
+STATUS='{"armed_state":"DISARMED","fire_state":"NORMAL","power_source":"GRID","timestamp":"TEST"}'
 mosquitto_pub "${common[@]}" "${as_device[@]}" -i vigil-test-dev2 -q 1 -r -t $T/status -m "$STATUS" 2>/dev/null
 mosquitto_sub "${common[@]}" "${as_app[@]}" -i vigil-test-app2 -C 1 -W 5 -t $T/status > "$TMP/st" 2>/dev/null
 if grep -q '"timestamp":"TEST"' "$TMP/st"; then ok "app receives the retained status when it subscribes"
@@ -130,7 +131,42 @@ kill $APP_PID 2>/dev/null
 if [[ -n $GOT ]]; then ok "broker published the Last Will \"offline\" ($(( $(date +%s) - START )) s after the kill)"
 else bad "no Last Will within 20 s"; fi
 
-echo "6. Clean-up"
+echo "6. Home isolation (AT-16)"
+if [[ -n ${HOME2_DEVICE_USER:-} && -n ${HOME2_APP_USER:-} ]]; then
+  as_dev2=(-u "$HOME2_DEVICE_USER" -P "$(cat "$HOME2_DEVICE_PASS_FILE")")
+  as_app2=(-u "$HOME2_APP_USER" -P "$(cat "$HOME2_APP_PASS_FILE")")
+
+  # Home 2's device reading home 1's commands (they carry PINs)
+  sub_bg "$TMP/h1" 5 "${as_dev2[@]}" -i vigil-test-h2dev1 -t $T/cmd
+  sleep "$WAIT"
+  mosquitto_pub "${common[@]}" "${as_app[@]}" -i vigil-test-app13 -q 1 -t $T/cmd \
+    -D publish message-expiry-interval 30 -m '{"test":"cross-home-read"}' >/dev/null 2>&1
+  wait $! 2>/dev/null
+  if [[ -s $TMP/h1 ]]; then bad "home2 device could READ home1 commands"
+  else ok "home2 device cannot read home1 commands"; fi
+
+  # Home 2's app commanding home 1
+  sub_bg "$TMP/h2" 5 "${as_device[@]}" -i vigil-test-dev10 -t $T/cmd
+  sleep "$WAIT"
+  mosquitto_pub "${common[@]}" "${as_app2[@]}" -i vigil-test-h2app1 -q 1 -t $T/cmd \
+    -D publish message-expiry-interval 30 -m '{"test":"cross-home-cmd"}' >/dev/null 2>&1
+  wait $! 2>/dev/null
+  if [[ -s $TMP/h2 ]]; then bad "home2 app could SEND commands to home1"
+  else ok "home2 app cannot send commands to home1"; fi
+
+  # Home 2's app reading home 1's alerts
+  sub_bg "$TMP/h3" 5 "${as_app2[@]}" -i vigil-test-h2app2 -t $T/alert
+  sleep "$WAIT"
+  mosquitto_pub "${common[@]}" "${as_device[@]}" -i vigil-test-dev11 -q 1 -t $T/alert \
+    -m '{"test":"cross-home-alert"}' >/dev/null 2>&1
+  wait $! 2>/dev/null
+  if [[ -s $TMP/h3 ]]; then bad "home2 app could READ home1 alerts"
+  else ok "home2 app cannot read home1 alerts"; fi
+else
+  echo "  (skipped: no HOME2_* users in $ENV_FILE)"
+fi
+
+echo "7. Clean-up"
 mosquitto_pub "${common[@]}" "${as_device[@]}" -i vigil-test-dev9 -q 1 -r -n -t $T/status 2>/dev/null
 mosquitto_pub "${common[@]}" "${as_device[@]}" -i vigil-test-dev9 -q 1 -r -n -t $T/connection 2>/dev/null
 ok "retained test messages cleared"

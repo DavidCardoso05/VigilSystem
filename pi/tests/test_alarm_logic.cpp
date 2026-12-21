@@ -484,3 +484,151 @@ TEST(AlarmLogic, NextDeadlineIncludesTheLockout) {
     EXPECT_FALSE(logic.nextDeadline().has_value());
     logic.handle(kPinLocal, at(400000));  // checked again
 }
+
+// ---- replies to the app (slice 6) ---------------------------------------------------------
+// The checks themselves are covered above; these tests prove the Reply each path gives, its
+// place in front of the other commands (§I.5), and the minutes of LOCKED_OUT.
+
+namespace {
+// A remote command with CommThread's request number.
+Event withRef(Event e, std::uint32_t ref) {
+    e.requestRef = ref;
+    return e;
+}
+Reply reply(std::uint32_t ref, ReplyResult r, std::uint8_t minutes = 0) {
+    return Reply{ref, r, minutes};
+}
+}  // namespace
+
+TEST(AlarmLogic, RemoteArmRepliesBeforeTheRecordAndTheStatus) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    const AlarmActions a = logic.handle(withRef(kRemoteArm, 7), at(1000));
+    expectComm(a, {reply(7, ReplyResult::OK),
+                   RecordEvent{EventLogType::ARMED, EventLogDetail::REMOTE},
+                   PublishStatus{ArmedStatus::ARMED}});
+}
+
+TEST(AlarmLogic, RemoteArmFromExitDelayIsOk) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::EXIT_DELAY);
+    const AlarmActions a = logic.handle(withRef(kRemoteArm, 7), at(1000));
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::ARMED);
+    ASSERT_GE(a.commCount, 1u);
+    EXPECT_TRUE(a.comm[0] == CommCommand{reply(7, ReplyResult::OK)});
+}
+
+TEST(AlarmLogic, RemoteArmWhenArmedRepliesAlreadyArmed) {
+    for (IntrusionState s : {IntrusionState::ARMED, IntrusionState::ENTRY_DELAY,
+                             IntrusionState::INTRUSION_ALARM}) {
+        AlarmLogic logic = makeLogicIn(s);
+        // Before the entry deadline (30 s) for ENTRY_DELAY; after it for the alarm.
+        const Time when = s == IntrusionState::ENTRY_DELAY ? at(1000) : at(31000);
+        expectComm(logic.handle(withRef(kRemoteArm, 3), when),
+                   {reply(3, ReplyResult::ALREADY_ARMED)});
+    }
+}
+
+TEST(AlarmLogic, RemoteArmDuringFireIsRejected) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    logic.handle(kSmoke, at(1000));
+    expectComm(logic.handle(withRef(kRemoteArm, 4), at(2000)),
+               {reply(4, ReplyResult::REJECTED_FIRE_ACTIVE)});
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+}
+
+TEST(AlarmLogic, RemoteDisarmRepliesForEachCheck) {
+    AlarmLogic disarmed = makeLogicIn(IntrusionState::DISARMED);
+    expectComm(disarmed.handle(withRef(kPinRemote, 1), at(1000)),
+               {reply(1, ReplyResult::ALREADY_DISARMED)});
+
+    AlarmLogic fire = makeLogicIn(IntrusionState::ARMED);
+    fire.handle(kSmoke, at(1000));
+    expectComm(fire.handle(withRef(kPinRemote, 2), at(2000)),
+               {reply(2, ReplyResult::REJECTED_FIRE_ACTIVE)});
+
+    AlarmLogic armed = makeLogicIn(IntrusionState::ARMED);
+    const Event wrong = withPin(EventType::EVT_REMOTE_DISARM, EventSource::REMOTE, "9999");
+    expectComm(armed.handle(withRef(wrong, 3), at(1000)),
+               {reply(3, ReplyResult::INVALID_PIN),
+                RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::REMOTE}});
+    expectComm(armed.handle(withRef(kPinRemote, 4), at(2000)),
+               {reply(4, ReplyResult::OK),
+                RecordEvent{EventLogType::DISARMED, EventLogDetail::REMOTE},
+                PublishStatus{ArmedStatus::DISARMED}});
+}
+
+TEST(AlarmLogic, FifthWrongRemotePinIsInvalidPinAndStartsTheLockout) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    const Event wrong = withPin(EventType::EVT_REMOTE_DISARM, EventSource::REMOTE, "9999");
+    for (std::uint32_t i = 1; i <= 4; ++i) {
+        logic.handle(withRef(wrong, i), at(1000));
+    }
+    expectComm(logic.handle(withRef(wrong, 5), at(1000)),
+               {reply(5, ReplyResult::INVALID_PIN),
+                RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::REMOTE},
+                RecordEvent{EventLogType::PIN_LOCKOUT, EventLogDetail::REMOTE}});
+}
+
+TEST(AlarmLogic, LockedOutCarriesTheMinutesLeftRoundedUp) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::ARMED);
+    lockOut(logic, at(0));  // 5 min lockout: until at(300000)
+    expectComm(logic.handle(withRef(kPinRemote, 1), at(1)),
+               {reply(1, ReplyResult::LOCKED_OUT, 5)});
+    expectComm(logic.handle(withRef(kPinRemote, 2), at(61000)),
+               {reply(2, ReplyResult::LOCKED_OUT, 4)});   // 3 min 59 s left
+    expectComm(logic.handle(withRef(kPinRemote, 3), at(299000)),
+               {reply(3, ReplyResult::LOCKED_OUT, 1)});   // never "0 min" while locked
+    expectComm(logic.handle(withRef(changePin("1234", "5678"), 4), at(299500)),
+               {reply(4, ReplyResult::LOCKED_OUT, 1)});
+}
+
+TEST(AlarmLogic, ChangePinRepliesForItsChecks) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    expectComm(logic.handle(withRef(changePin("9999", "5678"), 1), at(1000)),
+               {reply(1, ReplyResult::INVALID_PIN),
+                RecordEvent{EventLogType::WRONG_PIN, EventLogDetail::REMOTE}});
+    expectComm(logic.handle(withRef(changePin("1234", "567"), 2), at(2000)),
+               {reply(2, ReplyResult::INVALID_NEW_PIN)});
+    expectComm(logic.handle(withRef(changePin("1234", ""), 3), at(3000)),  // not digits
+               {reply(3, ReplyResult::INVALID_NEW_PIN)});
+}
+
+TEST(AlarmLogic, ChangePinIsAnsweredOnlyWhenTheSaveIsConfirmed) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    const AlarmActions start = logic.handle(withRef(changePin("1234", "5678"), 9), at(1000));
+    ASSERT_EQ(start.commCount, 1u);  // only the SavePin: no reply yet
+    EXPECT_TRUE(std::holds_alternative<SavePin>(start.comm[0]));
+
+    expectComm(logic.handle(withRef(changePin("1234", "4321"), 10), at(1100)),
+               {reply(10, ReplyResult::SAVE_BUSY)});
+
+    expectComm(logic.handle(ev(EventType::EVT_PIN_SAVED), at(1200)),
+               {reply(9, ReplyResult::OK), RecordEvent{EventLogType::PIN_CHANGED}});
+}
+
+TEST(AlarmLogic, FailedSaveAnswersSaveFailed) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    logic.handle(withRef(changePin("1234", "5678"), 9), at(1000));
+    expectComm(logic.handle(ev(EventType::EVT_PIN_SAVE_FAILED), at(1100)),
+               {reply(9, ReplyResult::SAVE_FAILED)});
+    expectComm(logic.handle(ev(EventType::EVT_PIN_SAVE_FAILED), at(1200)), {});  // only once
+}
+
+TEST(AlarmLogic, NoReplyWithoutARequest) {
+    // Local events and old producers carry requestRef 0: nothing to answer.
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    expectComm(logic.handle(kRemoteArm, at(1000)),
+               {RecordEvent{EventLogType::ARMED, EventLogDetail::REMOTE},
+                PublishStatus{ArmedStatus::ARMED}});
+}
+
+TEST(AlarmLogic, NetworkEventsOnlyChangeTheRgbColour) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    EXPECT_EQ(logic.handle(kTick, at(1000)).outputs.rgb, RgbColor::YELLOW);  // starts lost
+    const AlarmActions up = logic.handle(ev(EventType::EVT_NET_CONNECTED), at(2000));
+    EXPECT_EQ(up.outputs.rgb, RgbColor::GREEN);
+    expectComm(up, {});
+    const AlarmActions down = logic.handle(ev(EventType::EVT_NET_LOST), at(3000));
+    EXPECT_EQ(down.outputs.rgb, RgbColor::YELLOW);
+    expectComm(down, {});
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+}
