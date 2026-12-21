@@ -1,0 +1,3 @@
+# Linux kernel options for VigilSystem, merged on top of bcm2711_defconfig.
+# pwm-bcm2835 built in (=y, not a module): the vigil_pwm driver never waits for it.
+CONFIG_PWM_BCM2835=y

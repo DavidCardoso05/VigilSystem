@@ -1,0 +1,34 @@
+#!/bin/sh
+# Loads the vigil_pwm driver (speaker and red LED) before the application starts (S99vigil).
+# pwm-bcm2835 is built into the kernel (vigil_kernel.fragment), so /dev/vigil_pwm is ready
+# as soon as the module is in. If it fails, the application starts anyway and reports the
+# missing outputs itself.
+
+MODULE=/usr/lib/vigil/vigil_pwm.ko
+
+start() {
+	printf "Loading vigil_pwm: "
+	if grep -q '^vigil_pwm ' /proc/modules; then
+		echo "already loaded"
+		return 0
+	fi
+	if insmod "$MODULE"; then
+		echo "OK"
+	else
+		echo "FAIL"
+		logger -t vigil "vigil_pwm not loaded: no speaker or red LED"
+	fi
+}
+
+stop() {
+	printf "Unloading vigil_pwm: "
+	rmmod vigil_pwm 2>/dev/null
+	echo "OK"
+}
+
+case "$1" in
+	start) start ;;
+	stop) stop ;;
+	restart|reload) stop; start ;;
+	*) echo "Usage: $0 {start|stop|restart}"; exit 1 ;;
+esac

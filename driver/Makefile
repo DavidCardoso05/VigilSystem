@@ -11,3 +11,11 @@ all:
 
 clean:
 	$(MAKE) -C $(KDIR) ARCH=arm64 CROSS_COMPILE=$(CROSS) M=$(CURDIR) clean
+
+
+# Copies the module into the Buildroot overlay, so the next image build puts it on the Pi.
+OVERLAY ?= $(CURDIR)/../buildroot/overlay
+
+install: all
+	install -D -m 0644 vigil_pwm.ko $(OVERLAY)/usr/lib/vigil/vigil_pwm.ko
+	
