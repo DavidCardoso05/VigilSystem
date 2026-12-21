@@ -75,3 +75,4 @@ driver/.*.cmd
 driver/modules.order
 driver/Module.symvers
 *.dtbo
+driver/pwmtest
