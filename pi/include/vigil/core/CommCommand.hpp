@@ -25,7 +25,8 @@ enum class EventLogType : std::uint8_t{
 enum class EventLogDetail : std::uint8_t {
     NONE, LOCAL, REMOTE, IR1, IR2,
     DETECTED, REACTIVATED,   // FIRE_ALARM
-    FIRE                     // ALARM_SILENCED
+    FIRE,                    // ALARM_SILENCED
+    MQ2, KEYPAD, SPEAKER, POWER_MONITOR, DATABASE   // FAULT (also IR1, IR2)
 };
 
 // Insert one EVENT_LOG row as PENDING. 

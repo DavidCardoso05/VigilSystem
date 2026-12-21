@@ -48,6 +48,11 @@ const char* detailText(EventLogDetail detail) {
     case EventLogDetail::DETECTED:    return "DETECTED";
     case EventLogDetail::REACTIVATED: return "REACTIVATED";
     case EventLogDetail::FIRE:        return "FIRE";
+    case EventLogDetail::MQ2:         return "MQ2";
+    case EventLogDetail::KEYPAD:      return "KEYPAD";
+    case EventLogDetail::SPEAKER:     return "SPEAKER";
+    case EventLogDetail::POWER_MONITOR: return "POWER_MONITOR";
+    case EventLogDetail::DATABASE:    return "DATABASE";
     }
     return nullptr;
 }

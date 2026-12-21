@@ -1,0 +1,14 @@
+; Copy to vigil.conf to change a value. Optional: without this file, or without a key, the
+; values shown here are used. A value that is not valid is reported in syslog and ignored.
+; Times are whole seconds, from 1 to 3600.
+[home]
+home_id = home1            ; 1-32 characters: a-z 0-9 -   Topics and MQTT user (vigil-device-<home_id>)
+
+[timing]
+exit_delay_s     = 60      ; time to leave after arming with the button
+entry_delay_s    = 30      ; time to type the PIN after opening the door
+silence_period_s = 600     ; a fire alarm silenced with the PIN sounds again after this, if there is still smoke
+mq2_warmup_s     = 60      ; the smoke sensor is ignored during this time after start-up
+
+[paths]
+database = /var/lib/vigil/vigil.db

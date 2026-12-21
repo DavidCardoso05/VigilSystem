@@ -23,8 +23,10 @@
 // command of AlarmActions, so the app sees the response, then the log events, then the status.
 // The success of a change_pin is answered later, when EVT_PIN_SAVED arrives (pendingRef_).
 // Network: EVT_NET_CONNECTED / EVT_NET_LOST only set the RGB colour; no rule depends on them.
+// Faults: EVT_FAULT becomes one FAULT record per component and boot. Whoever detects a fault
+// only reports it, as often as it likes; "once" is decided here and nowhere else.
 //
-// Current scope: intrusion, fire, PIN, replies and network state. Power is always mains
+// Current scope: intrusion, fire, PIN, replies, network state and faults. Power is always mains
 // until the power rules join.
 
 #include <array>
@@ -99,6 +101,7 @@ private:
     Event checkPin(const Event& ev, Time now, FsmActions& out, std::optional<SavePin>& save,
                    std::optional<Reply>& reply);
     bool verified(const PinDigits& pin) const;     // valid length and matching hash
+    std::optional<RecordEvent> firstFault(const Event& ev);  // empty: not a fault, or reported
     ReplyResult remoteArmResult() const;           // §E.4 order, read before the FSM step
     Reply replyTo(std::uint32_t ref, ReplyResult result, Time now) const;
 
@@ -114,6 +117,7 @@ private:
     OutputPolicy policy_;
     NetworkState network_ = NetworkState::NET_LOST;  // lost until the broker accepts us
     std::optional<PublishStatus> lastStatus_;        // empty: nothing published yet
+    std::uint32_t reportedFaults_ = 0;               // one bit per EventSource
 };
 
 }  // namespace vigil

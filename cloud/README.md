@@ -59,6 +59,8 @@ The console's menu names may differ slightly from the ones below; the settings a
 4. **Spend limit: 0**. The deployment then pauses instead of charging you if the free quota ever runs out (expected use is about 13 %).
 5. Name it `vigil-home1` → **Deploy**. Wait until the status is *Running* (1–2 min).
 
+An unused deployment stops by itself after some time: press **Start** on its Overview page.
+
 ### A2. Connection details and CA certificate
 On the deployment's **Overview** page:
 1. Copy the **address** (something like `xxxxxxxx.ala.eu-central-1.emqxsl.com`). Use **MQTT over TLS, port 8883**.
@@ -73,15 +75,12 @@ On the deployment's **Overview** page:
    Then open `secrets/emqx.env` and set `HOST=` to your address.
 
 ### A3. Users (Access Control → Authentication)
-Generate two strong passwords. Each command prints the password and saves it:
+Generate two strong passwords. Nothing is printed: open each file in a text editor to copy it, so the password does not stay in the terminal history or in a chat. They have only letters and digits, so a double click selects the whole password:
 ```bash
-openssl rand -base64 24 | tr -d '\n' | tee secrets/vigil-device-home1.pass; echo
+(umask 077; openssl rand -hex 16 | tr -d '\n' > secrets/vigil-device-home1.pass)
 ```
 ```bash
-openssl rand -base64 24 | tr -d '\n' | tee secrets/vigil-app-home1.pass; echo
-```
-```bash
-chmod 600 secrets/*.pass
+(umask 077; openssl rand -hex 16 | tr -d '\n' > secrets/vigil-app-home1.pass)
 ```
 In the console, **+ Add** two users and paste each password:
 - Username `vigil-device-home1`, password from `secrets/vigil-device-home1.pass`
@@ -94,6 +93,8 @@ Add the **13 rules** from [`emqx/acl-rules.md`](emqx/acl-rules.md):
 - 6 rules for username `vigil-device-home1`
 - 6 rules for username `vigil-app-home1`
 - **last: All users, topic `#`, Publish & Subscribe, Deny**
+
+Add the deny-all rule in the **All Users** tab. In the **Username** tab, a rule for a user *named* "AllUsers" blocks nothing.
 
 Don't skip the deny-all rule. Serverless allows anything not matched, and the test script will flag it if it's missing.
 

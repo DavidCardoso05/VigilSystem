@@ -24,6 +24,9 @@
 //  - SavePin: nothing was stored, so the thread tells AlarmLogic at once with an
 //    EVT_PIN_SAVE_FAILED, the same path as a failed save (DEC-023).
 //
+// Speaker fault: when the driver refuses a sequence (AlarmOutputs::pwmFailures()), the thread
+// gives AlarmLogic one EVT_FAULT(SPEAKER), on the same path as every other fault.
+//
 // No disk or network I/O, no allocation, no logging (§C.7).
 //
 // Ownership: AlarmLogic and AlarmOutputs are owned by main and belong to this thread from
@@ -74,6 +77,7 @@ private:
     AlarmOutputs& outputs_;
     BlockingQueue<CommCommand>& comm_;
     std::optional<PublishStatus> pendingStatus_;  // latest status that did not fit
+    bool speakerFaultRaised_ = false;             // EVT_FAULT(SPEAKER) already given to logic_
 };
 
 }  // namespace vigil

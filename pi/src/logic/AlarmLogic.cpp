@@ -44,6 +44,25 @@ std::optional<Time> earliest(std::optional<Time> a, std::optional<Time> b) {
     return *a < *b ? a : b;
 }
 
+// The component of a FAULT. nullopt: not a component that can fail (DEC-004 list).
+// No default: a new EventSource makes the compiler warn here.
+std::optional<EventLogDetail> faultDetail(EventSource s) {
+    switch (s) {
+        case EventSource::IR1:           return EventLogDetail::IR1;
+        case EventSource::IR2:           return EventLogDetail::IR2;
+        case EventSource::MQ2:           return EventLogDetail::MQ2;
+        case EventSource::KEYPAD:        return EventLogDetail::KEYPAD;
+        case EventSource::SPEAKER:       return EventLogDetail::SPEAKER;
+        case EventSource::POWER_MONITOR: return EventLogDetail::POWER_MONITOR;
+        case EventSource::DATABASE:      return EventLogDetail::DATABASE;
+        case EventSource::NONE:
+        case EventSource::LOCAL:
+        case EventSource::REMOTE:
+            return std::nullopt;
+    }
+    return std::nullopt;  // unreachable
+}
+
 void append(AlarmActions& out, const FsmActions& fsm) {
     for (std::size_t i = 0; i < fsm.commCount; ++i) {
         out.add(fsm.comm[i]);
@@ -92,6 +111,9 @@ AlarmActions AlarmLogic::handle(const Event& ev, Time now) {
     append(out, pin);
     append(out, fire);
     append(out, intrusion);
+    if (const std::optional<RecordEvent> fault = firstFault(ev)) {
+        out.add(*fault);
+    }
     if (save) {
         out.add(*save);
     }
@@ -120,6 +142,19 @@ std::optional<Time> AlarmLogic::nextDeadline() const {
     // Each deadline lives in the class that uses it; each one applies its own expired one.
     return earliest(earliest(fire_.nextDeadline(), intrusion_.nextDeadline()),
                     guard_.nextDeadline());
+}
+
+std::optional<RecordEvent> AlarmLogic::firstFault(const Event& ev) {
+    if (ev.type != EventType::EVT_FAULT) {
+        return std::nullopt;
+    }
+    const std::optional<EventLogDetail> detail = faultDetail(ev.source);
+    const std::uint32_t bit = std::uint32_t{1} << static_cast<unsigned>(ev.source);
+    if (!detail || (reportedFaults_ & bit) != 0) {
+        return std::nullopt;
+    }
+    reportedFaults_ |= bit;  // until the next boot, also if the component works again
+    return RecordEvent{EventLogType::FAULT, *detail};
 }
 
 bool AlarmLogic::verified(const PinDigits& pin) const {

@@ -45,6 +45,12 @@ void AlarmControllerThread::process(const Event& ev, Time now) {
         // EVT_PIN_SAVE_FAILED never produces another SavePin.
         process(Event{EventType::EVT_PIN_SAVE_FAILED, EventSource::NONE, now}, now);
     }
+    if (!speakerFaultRaised_ && outputs_.pwmFailures() > 0) {
+        // The one fault found by this thread itself. The flag is set first: the call below
+        // applies the outputs again and may fail again.
+        speakerFaultRaised_ = true;
+        process(Event{EventType::EVT_FAULT, EventSource::SPEAKER, now}, now);
+    }
 }
 
 bool AlarmControllerThread::sendComm(const AlarmActions& actions) {

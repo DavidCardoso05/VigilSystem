@@ -12,7 +12,11 @@ EventLogDetail detailOf(EventSource src){
         case EventSource::LOCAL: return EventLogDetail::LOCAL;
         case EventSource::REMOTE: return EventLogDetail::REMOTE;
         case EventSource::NONE:
-        case EventSource::MQ2: break;
+        case EventSource::MQ2:
+        case EventSource::KEYPAD:         // only in EVT_FAULT, which never reaches a record here
+        case EventSource::SPEAKER:
+        case EventSource::POWER_MONITOR:
+        case EventSource::DATABASE: break;
     }
     return EventLogDetail::NONE;
 }
@@ -127,6 +131,7 @@ void IntrusionFsm::handle(const Event& ev, FsmActions& out, Time now, bool fireA
         case EventType::EVT_CRITICAL_BATTERY:
         case EventType::EVT_NET_CONNECTED:  // network state: a field of AlarmLogic (RGB only)
         case EventType::EVT_NET_LOST:
+        case EventType::EVT_FAULT:          // reported by AlarmLogic; no rule depends on it
             return;
     }
 }

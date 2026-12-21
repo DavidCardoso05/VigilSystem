@@ -18,12 +18,15 @@ add_executable(vigil_tests
   test_alarm_logic.cpp
   test_blocking_queue.cpp
   test_comm_thread.cpp
+  test_config.cpp
   test_core_types.cpp
   test_database.cpp
   test_event_store.cpp
   test_fire_fsm.cpp
+  test_health_monitor.cpp
   test_intrusion_fsm.cpp
   test_iso_time.cpp
+  test_neutral_devices.cpp
   test_outbox_publisher.cpp
   test_periodic_thread.cpp
   test_pin_digits.cpp
@@ -33,6 +36,8 @@ add_executable(vigil_tests
   test_protocol.cpp
   test_queue_thread.cpp
   test_reconnect_backoff.cpp
+  test_storage_startup.cpp
+  test_watchdog.cpp
   test_worker_thread.cpp)
 target_compile_options(vigil_tests PRIVATE -Wall -Wextra -Wpedantic)
 target_include_directories(vigil_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})  # fakes/

@@ -30,11 +30,14 @@ enum class EventType : std::uint8_t {
     EVT_LOW_BATTERY,     // power: <= 6.7 V for 3 samples, once per outage; millivolts
     EVT_CRITICAL_BATTERY,
     EVT_NET_CONNECTED,   // CommThread: the broker accepted us and the command topic is subscribed
-    EVT_NET_LOST         // CommThread: connection lost or not yet established
+    EVT_NET_LOST,        // CommThread: connection lost or not yet established
+    EVT_FAULT            // a component failed; source = which one. Any thread, or main at
+                         // start-up. May be repeated: AlarmLogic reports each one once per boot
 };
 
 enum class EventSource : std::uint8_t {
-    NONE, IR1, IR2, LOCAL, REMOTE, MQ2
+    NONE, IR1, IR2, LOCAL, REMOTE, MQ2,
+    KEYPAD, SPEAKER, POWER_MONITOR, DATABASE   // only EVT_FAULT (KEYPAD: keypad or arm button)
 };
 
 struct Event {

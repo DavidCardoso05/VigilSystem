@@ -63,8 +63,9 @@ buildroot/overlay/etc/wpa_supplicant.conf
 buildroot/overlay/etc/vigil/secrets/
 Claude outputs/
 
-# --- Local Claude Code instructions (kept locally, not published) ---
+# --- Local instructions for the AI assistants (kept locally, not published) ---
 CLAUDE.md
+AGENTS.md
 
 # Linux driver build output
 driver/*.o

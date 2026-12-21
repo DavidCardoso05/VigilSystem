@@ -83,12 +83,15 @@ public:
     bool play(PwmChannel channel, const PwmSequence& sequence) override {
         std::lock_guard<std::mutex> lock(m_);
         calls_.push_back({channel, sequence, Clock::now()});
-        return true;
+        return !refuse_;
     }
     void stop(PwmChannel channel) override {
         std::lock_guard<std::mutex> lock(m_);
         calls_.push_back({channel, PwmSequence{}, Clock::now()});
     }
+
+    // Set before the thread starts: every play() is refused, as by a broken driver.
+    void refuseEverything() { refuse_ = true; }
 
     // Time of the n-th call (0 = first) that sent `sequence` to `channel`, if it happened.
     std::optional<Time> sentAt(PwmChannel channel, const PwmSequence& sequence,
@@ -108,6 +111,7 @@ public:
 private:
     mutable std::mutex m_;
     std::vector<PwmCall> calls_;
+    bool refuse_ = false;
 };
 
 class FakeGpioOutput final : public IGpioOutput {
@@ -382,4 +386,30 @@ TEST(AlarmControllerThread, RefusedSavePinIsReportedAsFailure) {
     ASSERT_TRUE(c);
     ASSERT_TRUE(std::holds_alternative<SavePin>(*c));
     EXPECT_TRUE(PinHasher::verify(digits("8765"), std::get<SavePin>(*c).hash));
+}
+
+// S7-1 -------------------------------------------------------------------------
+TEST(AlarmControllerThread, RefusedSequenceRaisesOneSpeakerFault) {
+    Rig rig{IntrusionState::ARMED};
+    rig.pwm.refuseEverything();
+    rig.controller.start();
+
+    // The boot step already turns the red LED on, so the driver refuses at once.
+    ASSERT_TRUE(isStatus(rig.popComm(), ArmedStatus::ARMED));
+    const CommCommand fault{RecordEvent{EventLogType::FAULT, EventLogDetail::SPEAKER}};
+    const std::optional<CommCommand> first = rig.popComm();
+    ASSERT_TRUE(first);
+    EXPECT_TRUE(*first == fault);
+
+    // More refusals, no second FAULT: only the disarm and its status follow.
+    ASSERT_TRUE(rig.events.tryPush(ev(EventType::EVT_BUTTON_PRESS)));  // error beep, refused
+    ASSERT_TRUE(rig.events.tryPush(keypadPin()));
+    rig.events.close();
+    rig.controller.join();
+    EXPECT_FALSE(rig.controller.failed());
+    std::optional<CommCommand> c = rig.comm.tryPop();
+    ASSERT_TRUE(c);
+    EXPECT_TRUE((*c == CommCommand{RecordEvent{EventLogType::DISARMED, EventLogDetail::LOCAL}}));
+    EXPECT_TRUE(isStatus(rig.comm.tryPop(), ArmedStatus::DISARMED));
+    EXPECT_FALSE(rig.comm.tryPop());
 }

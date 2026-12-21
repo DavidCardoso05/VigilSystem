@@ -65,6 +65,7 @@ void FireFsm::handle(const Event& ev, FsmActions& out, Time now) {
         case EventType::EVT_CRITICAL_BATTERY:
         case EventType::EVT_NET_CONNECTED:  // network state: a field of AlarmLogic (RGB only)
         case EventType::EVT_NET_LOST:
+        case EventType::EVT_FAULT:          // reported by AlarmLogic; no rule depends on it
             return;
     }
 }

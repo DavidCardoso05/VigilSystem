@@ -112,7 +112,11 @@ public:
         o.set_ssl(std::move(ssl));
         client_.start_consuming();
         client_.connect(o)->wait_for(10s);
-        client_.subscribe("vigil/home1/#", 1)->wait_for(10s);
+        // One by one, as the app must do: EMQX refuses "vigil/home1/#", because its rules allow
+        // the exact topics only (Mosquitto accepts it and hides the difference).
+        for (const char* topic : {"status", "alert", "event", "response", "connection"}) {
+            client_.subscribe(std::string("vigil/home1/") + topic, 1)->wait_for(10s);
+        }
     }
     ~App() {
         try {

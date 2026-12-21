@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <initializer_list>
 #include <string>
+#include <utility>
 
 #include "vigil/logic/AlarmLogic.hpp"
 #include "vigil/logic/PinHasher.hpp"
@@ -631,4 +632,44 @@ TEST(AlarmLogic, NetworkEventsOnlyChangeTheRgbColour) {
     EXPECT_EQ(down.outputs.rgb, RgbColor::YELLOW);
     expectComm(down, {});
     EXPECT_EQ(logic.intrusionState(), IntrusionState::DISARMED);
+}
+
+// ---- faults (slice 7) ---------------------------------------------------------------------
+
+TEST(AlarmLogicFault, EachComponentIsRecordedWithItsName) {
+    const std::initializer_list<std::pair<EventSource, EventLogDetail>> components{
+        {EventSource::IR1, EventLogDetail::IR1},
+        {EventSource::IR2, EventLogDetail::IR2},
+        {EventSource::MQ2, EventLogDetail::MQ2},
+        {EventSource::KEYPAD, EventLogDetail::KEYPAD},
+        {EventSource::SPEAKER, EventLogDetail::SPEAKER},
+        {EventSource::POWER_MONITOR, EventLogDetail::POWER_MONITOR},
+        {EventSource::DATABASE, EventLogDetail::DATABASE}};
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    for (const auto& [source, detail] : components) {
+        const AlarmActions a = logic.handle(ev(EventType::EVT_FAULT, source), T0);
+        ASSERT_EQ(a.commCount, 1u);  // the record only: the status does not change
+        EXPECT_TRUE((a.comm[0] == CommCommand{RecordEvent{EventLogType::FAULT, detail}}));
+    }
+}
+
+TEST(AlarmLogicFault, ARepeatedFaultIsReportedOncePerComponent) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    EXPECT_EQ(logic.handle(ev(EventType::EVT_FAULT, EventSource::KEYPAD), T0).commCount, 1u);
+    EXPECT_EQ(logic.handle(ev(EventType::EVT_FAULT, EventSource::KEYPAD), at(5000)).commCount, 0u);
+    EXPECT_EQ(logic.handle(ev(EventType::EVT_FAULT, EventSource::IR1), at(6000)).commCount, 1u);
+}
+
+TEST(AlarmLogicFault, ASourceThatIsNotAComponentIsIgnored) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::DISARMED);
+    for (const EventSource s : {EventSource::NONE, EventSource::LOCAL, EventSource::REMOTE}) {
+        EXPECT_EQ(logic.handle(ev(EventType::EVT_FAULT, s), T0).commCount, 0u);
+    }
+}
+
+TEST(AlarmLogicFault, AFaultChangesNoAlarmState) {
+    AlarmLogic logic = makeLogicIn(IntrusionState::INTRUSION_ALARM);
+    logic.handle(ev(EventType::EVT_FAULT, EventSource::MQ2), T0);
+    EXPECT_EQ(logic.intrusionState(), IntrusionState::INTRUSION_ALARM);
+    EXPECT_EQ(logic.fireState(), FireState::NORMAL);
 }

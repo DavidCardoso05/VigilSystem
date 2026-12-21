@@ -3,10 +3,10 @@
 | Field | Value |
 |---|---|
 | Document | `docs/presentation/DESIGN_DECK_CHANGES.md` |
-| Version | **1.8** — 2026-12-21: §3.11 added (DEC-025: MQTT on the Pi; slides 24, 30–33, 35, 37–41, 52, 53, 58, 61, 69; §3.1 and §8 updated). v1.7 — 2026-12-21: §3.10 added (DEC-024: storage; new slides 19, 20, 37 and 40). v1.6 — 2026-12-10: §3.9 added (DEC-023: PIN checking; new slides 37, 39 and 48). v1.5 — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
+| Version | **1.9** — 2026-12-21: §3.12 added (DEC-026 and DEC-027: `main`; new slides 17, 46, 53 and 69; §5, §6.2 and §6.8 updated; INA219 fault after 3 failed reads instead of 10). v1.8 — 2026-12-21: §3.11 added (DEC-025: MQTT on the Pi; slides 24, 30–33, 35, 37–41, 52, 53, 58, 61, 69; §3.1 and §8 updated). v1.7 — 2026-12-21: §3.10 added (DEC-024: storage; new slides 19, 20, 37 and 40). v1.6 — 2026-12-10: §3.9 added (DEC-023: PIN checking; new slides 37, 39 and 48). v1.5 — 2026-12-09: §3.8 added (DEC-022: fire FSM; new slide 13 and AT-10 updated). v1.4 — 2026-12-02: §3.7 added (DEC-020: thread base classes; new slides 38, 39, 47 and 58 updated). v1.3 — 2026-11-14: §3.6 added (DEC-015: readiness for several homes, slides unchanged). v1.2 — 2026-11-14: DEC-014 items added (intrusion `ALARM_SILENCED` removed). v1.1: Phase 4 decisions taken by David on 2026-11-09 (DEC-013); P4-3 confirmed |
 | Baseline | Design deck, **88 slides, 8 Nov 2026** ("old" numbers below refer to it) |
 | Result | **71 slides**, no annex |
-| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.13 (DEC-001…DEC-025); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
+| Sources | `VIGILSYSTEM_MASTER_CONTEXT.md` v1.14 (DEC-001…DEC-027); `VIGILSYSTEM_GUIDELINES.md`; Phase 4 decisions (§2) |
 | Replaces | Draft 0.9 of this plan and the Portuguese change list `claude/VigilSystem – Presentation Changes (DEC-001 to DEC-006).md` |
 
 **Nothing in the deck has been changed yet.** Claude edits slides only when David authorizes it, and only the slides he authorizes (§3.4).
@@ -140,6 +140,10 @@ The tables and the outbox rule do not change; four slides show more detail. New 
 ### 3.11 MQTT on the Pi (DEC-025)
 
 The topics and payloads do not change. New 24 and 33: planned stop = DISCONNECT 0x04 (not "without DISCONNECT"). New 30 and 33: reconnection = exponential backoff up to 60 s with jitter, reset after a stable session; the failure reason is logged. New 31: after CONNACK **and** the SUBACK of `cmd`: online → status → pending events. New 32: the response carries the app's `request_id`; order response → log event → status. New 35: "C++ `CommThread` (`MqttLink`, Paho MQTT C++ 1.3, TLS)". New 37: `net` with `IMessageTransport`, `MqttLink`, `Protocol`, `OutboxPublisher`, `ReconnectBackoff`; external libraries Paho and nlohmann-json; dependency `net → storage` (`StoredEvent`). New 38–40: `CommThread` (`QueueThread<CommCommand>`) and the `net` classes; `Reply` in `core`. New 41: the CommQueue has one producer (the controller); `CommThread` asks the MQTT client. New 52 (Comm flowchart): see the §5 row. New 53: `main` closes the connection with DISCONNECT 0x04. New 58: Producer–Consumer row (§6.6). New 61: reconnect-backoff row (§6.9). New 69: broker row (§6.8).
+
+### 3.12 `main` (DEC-026, DEC-027)
+
+The alarm rules do not change. New 46 (start-up flowchart) and new 53 (`main` loop): see the §5 rows for old 53 and 64 (neutral object for a component that fails, database cases, stop order). New 17 (power monitor table, §6.2): FAULT after 3 failed reads in a row. New 69 (§6.8): database row split in two. The queue capacities (EventQueue 32, CommQueue 64) may be shown on new 41.
 
 ---
 
@@ -275,7 +279,7 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 50 | Fire FSM | 44 | The "[smoke present]" guard uses the state kept from `SMOKE_DETECTED` / `SMOKE_CLEARED` |
 | 51 | Power management FSM | 45 | **Redraw:** silent initial state (no POWER_RESTORED "BOOT" or POWER_LOST at boot); LOW_BATTERY guard ≤ 6.7 V; SHUTDOWN → **SAFE_STATE**, entry action "SHUTDOWN alert, close DB, sync; keeps running"; SAFE_STATE + mains back → "controlled reboot"; remove the battery-level self-loop; POWER_LOST without percentage |
 | 52 | Connectivity LED FSM | — | **Remove** (P4-10); colour table and network-state line move to new 15 |
-| 53 | Flowchart – StartUp | 46 | **Redraw:** request each GPIO line separately (failure → FAULT, degraded start); open `/dev/vigil_pwm` (failure → FAULT(SPEAKER)); database: open + quick_check → OK: load PIN / failure: rename the file, new database, default PIN hash, FAULT(DATABASE) / first boot: create, no FAULT; no backup branch; read the last ARMED/DISARMED → initial state; create EventQueue + CommQueue; open the watchdog; start threads (Comm, Controller, then Power, SafetySensors, LocalInput); power state decided silently by the first 3 samples; MQ-2 warm-up in parallel; `main` enters its supervision loop |
+| 53 | Flowchart – StartUp | 46 | **Redraw:** request each GPIO line separately (failure → neutral object + FAULT, degraded start); open `/dev/vigil_pwm` (failure → neutral object + FAULT(SPEAKER)); database: open + quick_check → OK: load PIN / corrupt: rename the file, new database, default PIN, FAULT(DATABASE) / not accessible: temporary database in memory, default PIN, FAULT(DATABASE) / first boot: create, no FAULT; no backup branch; read the last ARMED/DISARMED → initial state; create EventQueue + CommQueue; open the watchdog; start threads (Comm, Controller, then Power, SafetySensors, LocalInput); power state decided silently by the first 3 samples; MQ-2 warm-up in parallel; `main` enters its supervision loop |
 | 54 + 57 | Flowchart – Control loop; AlarmControllerThread | 47 | **Merge:** wait on the EventQueue until the nearest of `AlarmLogic.nextDeadline()` and `AlarmOutputs.nextRestore()` (max 1 s) → `AlarmLogic.handle(event, or a tick on timeout, now)` (expired deadlines first) → `AlarmOutputs.apply()` → `CommCommand`s → heartbeat; repeat at once while events are queued (one event per pass, so no beep is lost, DEC-020); queue closed and empty → stop. No epoll, eventfd or timerfd |
 | 55 | Flowchart – PIN validation | 48 | Names → `AlarmLogic` / `PinGuard`; logic unchanged, except: if a box logs ALARM_SILENCED (INTRUSION), remove it (DEC-014) |
 | 56 + 59 | Flowchart – MQ2SensorThread; IRSensorsThread | 49 | **Merge into `SafetySensorsThread`:** every 100 ms read IR1, IR2, MQ-2 → `DebouncedInput` (2 reads for IR; 5 reads + warm-up for MQ-2) → transitions → events; a failing sensor → FAULT once, the others continue; heartbeat |
@@ -283,7 +287,7 @@ Count: 88 − 3 (hardware specification 6 → 3) − 3 (interfaces 8 → 5) − 
 | 60 | Flowchart – LocalInputThread | 50 | `KeypadScanner` + `PinEntry` + `DebouncedInput` (button); line failure → FAULT(KEYPAD); heartbeat checked by `main` |
 | 61 | Flowchart – PowerMonitorThread | 51 | `PowerSupplyMonitor`; 3-sample rules (mains lost/back, ≤ 6.7 V once per outage, ≤ 6.4 V critical); no battery-level events; consecutive I²C failures → FAULT(POWER_MONITOR); silent initial state |
 | 62 + 63 | Flowchart – StorageThread; NetworkMQTTThread | 52 | **Merge into `CommThread`** (wakes on the CommQueue, at most every 100 ms): 1. link: session lost? → backoff; attempt finished? OK → online → status → outbox from the oldest PENDING; failed → backoff, log the reason once; due? → start an attempt. 2. CommQueue item: RecordEvent → `EventStore.append` (PENDING); PublishStatus → keep (with its time), publish if connected; SavePin → `PinStore` → answer; Reply → `request_id` from the ring → publish the response; EnterSafeState → close the database. 3. up to 8 commands: `Protocol` validates → Event with a request number → EventQueue (refused: drop + log). 4. outbox: one event in flight, ≤ 5/s, SENT on PUBACK. 5. push network state / PIN answer, retried until accepted. Write failure → syslog. SIGTERM: `main` closes the connection with DISCONNECT 0x04. SOLID note |
-| 64 | Flowchart – SupervisorThread | 53 | **Replace by the `main` loop:** every 1 s `HealthMonitor` checks the heartbeats (1 / 1 / 3 / 3 / 10 s) → all fresh? feed the watchdog : stop feeding (reset in 15 s); mains back in SAFE_STATE → `sync` + reboot; SIGTERM → stop threads, outputs off, close the database, watchdog magic close, close the connection with DISCONNECT 0x04 |
+| 64 | Flowchart – SupervisorThread | 53 | **Replace by the `main` loop:** every 1 s `HealthMonitor` checks the heartbeats (1 / 1 / 3 / 3 / 10 s) → all fresh? feed the watchdog : stop feeding (reset in 15 s); mains back in SAFE_STATE → `sync` + reboot; SIGTERM → stop the three input and sensor threads → controller ends → outputs off → `CommThread` ends → DISCONNECT 0x04 → close the database → watchdog magic close (last) |
 | 65 | Linux Device Driver | 54 | **UAPI:** replace the `pattern_id` table with a sequence command (channel, repeat, step count ≤ 8, steps {frequency_hz, duty, duration_ms}); "a sequence with 0 steps stops the channel (output LOW)". "Tone and blink patterns stepped in the kernel" → "Sequences supplied by user space, stepped by hrtimers". Remove "Repeating patterns become the channel's base; one-shots play over it…". "OutputThread is the only client" → "AlarmOutputs (in AlarmControllerThread) is the only client". Keep duty ≤ 50 %, output LOW when stopped, fail-loud `release()`, error codes (EINVAL includes invalid sequences). SOLID note |
 | 66 | Linux Device Driver – Architecture | 55 | **Redraw:** `AlarmControllerThread` → `AlarmOutputs` → `PwmDevice.write(sequence)`; kernel: char device (open / write / release, mutex) → per-channel sequence player (hrtimer) → PWM consumer API → `pwm-bcm2835` → GPIO18 / GPIO13. Remove the pattern tables and the base/one-shot logic |
 | 67 | Linux Device Driver – Flowchart | 56 | **Redraw:** `write()` (size, copy, validate → lock → cancel timer → 0 steps? stop, output LOW : apply step 0 → start timer if more steps) and the hrtimer callback (next step; at the end repeat from the start or stop with the output LOW) |
@@ -429,7 +433,7 @@ SOLID note (§3.3).
 | Low battery | ≤ 6.7 V on battery, once per outage → LOW_BATTERY (voltage) |
 | Critical battery | ≤ 6.4 V on battery → safe state; if mains returns before the HAT cuts power, the Pi reboots |
 | Events | EVT_POWER_LOST, EVT_POWER_RESTORED, EVT_BATTERY_LOW, EVT_BATTERY_CRITICAL |
-| I²C failure | FAULT(POWER_MONITOR) after 10 consecutive read failures |
+| I²C failure | FAULT(POWER_MONITOR) after 3 consecutive read failures |
 
 ### 6.3 Task priority and thread responsibilities (new 42 and 59)
 
@@ -567,7 +571,8 @@ SOLID note (§3.3).
 | Keypad / button | FAULT(KEYPAD) once | Remote disarm (a fire alarm cannot be silenced until reboot) |
 | Speaker / PWM driver | FAULT(SPEAKER) once | RGB LED and alerts |
 | INA219 | FAULT(POWER_MONITOR) once | Everything except mains-failure detection, low battery and safe state |
-| Database at boot | New database, default PIN, FAULT(DATABASE), DISARMED | Everything |
+| Database corrupt at boot | New database, default PIN, FAULT(DATABASE), DISARMED | Everything |
+| Database not accessible at boot | Temporary database in memory, default PIN, FAULT(DATABASE), DISARMED | Everything; events and PIN changes are lost at the next restart |
 | Database while running | syslog only | Local alarm and the PIN in memory |
 | Broker / Wi-Fi | Not a fault: reconnect with backoff up to 60 s (with jitter); events stay PENDING; RGB shows the loss | All local functions |
 | Unexpected error / hung thread | Heartbeat missed → watchdog resets the Pi → last ARMED/DISARMED state restored | — |

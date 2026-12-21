@@ -11,6 +11,7 @@
 #include <optional>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "vigil/core/IsoTime.hpp"
@@ -54,6 +55,19 @@ TEST_F(EventStoreTest, AppendStoresAPendingRowWithItsTexts) {
     EXPECT_EQ(field(id, "details"), "LOCAL");
     EXPECT_EQ(field(id, "status"), "PENDING");
     EXPECT_EQ(field(id, "sent_at"), "NULL");
+}
+
+TEST_F(EventStoreTest, AppendStoresTheComponentOfAFault) {
+    const std::vector<std::pair<EventLogDetail, std::string>> components{
+        {EventLogDetail::IR1, "IR1"},         {EventLogDetail::IR2, "IR2"},
+        {EventLogDetail::MQ2, "MQ2"},         {EventLogDetail::KEYPAD, "KEYPAD"},
+        {EventLogDetail::SPEAKER, "SPEAKER"}, {EventLogDetail::POWER_MONITOR, "POWER_MONITOR"},
+        {EventLogDetail::DATABASE, "DATABASE"}};
+    for (const auto& [detail, text] : components) {
+        ASSERT_TRUE(store.append(EventLogType::FAULT, detail));
+        EXPECT_EQ(field(lastId(), "event_type"), "FAULT");
+        EXPECT_EQ(field(lastId(), "details"), text);
+    }
 }
 
 TEST_F(EventStoreTest, AppendWithoutDetailStoresNull) {

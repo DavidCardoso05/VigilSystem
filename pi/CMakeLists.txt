@@ -34,10 +34,17 @@ find_package(SQLiteCpp REQUIRED)                        # SQLite C++ wrapper (st
 find_package(PahoMqttCpp 1.3 REQUIRED)
 find_package(nlohmann_json 3.11 REQUIRED)               # JSON (net/Protocol only)
 
+# INI files (core/Config only). Laptop: sudo apt install libinih-dev; Pi: BR2_PACKAGE_INIH.
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(INIH REQUIRED IMPORTED_TARGET inih)
+
 # Application library: everything except main(). Sources listed explicitly.
 add_library(vigil_core STATIC
+  src/core/Config.cpp
+  src/core/HealthMonitor.cpp
   src/core/IsoTime.cpp
   src/core/PinDigits.cpp
+  src/core/Watchdog.cpp
   src/devices/DebouncedInput.cpp
   src/devices/KeypadScanner.cpp
   src/devices/PinEntry.cpp
@@ -56,6 +63,7 @@ add_library(vigil_core STATIC
   src/storage/Database.cpp
   src/storage/EventStore.cpp
   src/storage/PinStore.cpp
+  src/storage/StorageStartup.cpp
   src/threads/AlarmControllerThread.cpp
   src/threads/CommThread.cpp
   src/threads/LocalInputThread.cpp
@@ -66,6 +74,7 @@ add_library(vigil_core STATIC
 target_include_directories(vigil_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_compile_options(vigil_core PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(vigil_core PUBLIC Threads::Threads)  # core/BlockingQueue uses pthreads
+target_link_libraries(vigil_core PRIVATE PkgConfig::INIH)      # core/Config.cpp only
 target_link_libraries(vigil_core PRIVATE OpenSSL::Crypto)   # logic/PinHasher only (PBKDF2)
 target_link_libraries(vigil_core PRIVATE SQLiteCpp)         # storage/*.cpp only; headers hide it
 target_link_libraries(vigil_core PRIVATE PahoMqttCpp::paho-mqttpp3)     # net/MqttLink.cpp only
