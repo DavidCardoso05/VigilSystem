@@ -11,8 +11,6 @@
 #include <linux/pwm.h>
 #include <linux/slab.h>
 #include <linux/uaccess.h>
-#include <linux/workqueue.h>
-
 #include "vigil_pwm_uapi.h"
 
 #define DEVICE_NAME	"vigil_pwm"
@@ -22,15 +20,14 @@ struct vigil_channel {
 	struct pwm_device *pwm;
 	struct device *dev;		/* for log messages */
 
-	struct hrtimer timer;		/* end of the current step */
-	struct work_struct work;	/* applies the next step (may sleep) */
+	struct hrtimer timer;		/* end of the current step; applies the next one */
 
 	/* Written only while the channel is halted (see vigil_channel_halt). */
 	struct vigil_pwm_seq seq;
 	unsigned int index;		/* step being played */
 	ktime_t expires;		/* end of that step */
 
-	bool running;			/* READ_ONCE/WRITE_ONCE: timer and work stop when false */
+	bool running;			
 };
 
 struct vigil_pwm {
@@ -53,7 +50,7 @@ static int vigil_output_low(struct vigil_channel *ch)
 	pwm_init_state(ch->pwm, &state);
 	state.duty_cycle = 0;
 	state.enabled = false;
-	return pwm_apply_might_sleep(ch->pwm, &state);
+	return pwm_apply_atomic(ch->pwm, &state);
 }
 
 static int vigil_apply_step(struct vigil_channel *ch, const struct vigil_pwm_step *step)
@@ -67,30 +64,24 @@ static int vigil_apply_step(struct vigil_channel *ch, const struct vigil_pwm_ste
 	state.period = NSEC_PER_SEC / step->frequency_hz;
 	state.duty_cycle = div_u64(state.period * step->duty_percent, 100);
 	state.enabled = true;
-	return pwm_apply_might_sleep(ch->pwm, &state);
+	return pwm_apply_atomic(ch->pwm, &state);
 }
 
 /* ---- Sequence player ---------------------------------------------------------------- */
 
-/* Interrupt context: never sleeps, only hands the step change to the work item. */
+/*
+ * Interrupt context: the end of a step. pwm-bcm2835 is atomic (checked in probe), so the
+ * next step is applied here and the timer is re-armed for its end, computed from the
+ * previous end so the steps do not drift.
+ */
 static enum hrtimer_restart vigil_timer_fn(struct hrtimer *timer)
 {
 	struct vigil_channel *ch = container_of(timer, struct vigil_channel, timer);
-
-	if (READ_ONCE(ch->running))
-		queue_work(system_highpri_wq, &ch->work);
-	return HRTIMER_NORESTART;
-}
-
-/* Process context: applies the next step and arms the timer for its end. */
-static void vigil_step_work(struct work_struct *work)
-{
-	struct vigil_channel *ch = container_of(work, struct vigil_channel, work);
 	const struct vigil_pwm_step *step;
 	unsigned int next;
 
 	if (!READ_ONCE(ch->running))
-		return;
+		return HRTIMER_NORESTART;
 
 	next = ch->index + 1;
 	if (next >= ch->seq.count) {
@@ -98,7 +89,7 @@ static void vigil_step_work(struct work_struct *work)
 			/* Played once: end with the output LOW. */
 			WRITE_ONCE(ch->running, false);
 			vigil_output_low(ch);
-			return;
+			return HRTIMER_NORESTART;
 		}
 		next = 0;
 	}
@@ -108,27 +99,25 @@ static void vigil_step_work(struct work_struct *work)
 		/* No caller to report EIO to: stop the channel LOW and log it. */
 		WRITE_ONCE(ch->running, false);
 		vigil_output_low(ch);
-		dev_err(ch->dev, "cannot apply step %u, channel stopped\n", next);
-		return;
+		dev_err_ratelimited(ch->dev, "cannot apply step %u, channel stopped\n", next);
+		return HRTIMER_NORESTART;
 	}
 
 	ch->index = next;
 	ch->expires = ktime_add_ms(ch->expires, step->duration_ms);
-	hrtimer_start(&ch->timer, ch->expires, HRTIMER_MODE_ABS);
+	hrtimer_set_expires(timer, ch->expires);
+	return HRTIMER_RESTART;
 }
 
 /*
- * Stops the timer and the work item of one channel, so its state can be changed safely.
- * running = false first, so neither re-arms the other; then work, timer and work again:
- * a work item still running may arm the timer, and a timer callback still running may
- * queue the work. After the last cancel nothing of the old sequence is left.
+ * Stops the timer of one channel, so its state can be changed safely. running = false
+ * first, so a callback already running does not go on; hrtimer_cancel() then waits for it
+ * and removes the timer even if that callback re-armed it.
  */
 static void vigil_channel_halt(struct vigil_channel *ch)
 {
 	WRITE_ONCE(ch->running, false);
-	cancel_work_sync(&ch->work);
 	hrtimer_cancel(&ch->timer);
-	cancel_work_sync(&ch->work);
 }
 
 static int vigil_validate(const struct vigil_pwm_seq *seq)
@@ -231,10 +220,14 @@ static int vigil_channel_init(struct device *dev, struct vigil_channel *ch,
 	if (IS_ERR(ch->pwm))
 		return dev_err_probe(dev, PTR_ERR(ch->pwm), "cannot get the %s PWM channel\n",
 				     pwm_name);
+	
+	/* The steps are applied in the hrtimer callback, which cannot sleep. */
+	if (pwm_might_sleep(ch->pwm))
+		return dev_err_probe(dev, -EOPNOTSUPP,
+				     "the %s PWM channel cannot be applied atomically\n", pwm_name);
 
 	ch->dev = dev;
 	ch->running = false;
-	INIT_WORK(&ch->work, vigil_step_work);
 	/* Kernel 6.12 (Buildroot): from 6.13 on this becomes hrtimer_setup(). */
 	hrtimer_init(&ch->timer, CLOCK_MONOTONIC, HRTIMER_MODE_ABS);
 	ch->timer.function = vigil_timer_fn;
